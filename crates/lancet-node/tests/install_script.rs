@@ -28,7 +28,7 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 case "$url" in
-    https://github.com/Skyline10124/lancet/releases/download/nightly/*) ;;
+    https://github.com/aztr1n/lancet/releases/download/nightly/*) ;;
     *) printf '未知下载地址：%s\n' "$url" >&2; exit 99 ;;
 esac
 printf '%s\n' "$url" >> "$FIXTURE_ROOT/download.log"
@@ -273,8 +273,8 @@ fn install_script_installs_unit_upgrades_and_restarts_deduped_instances() {
     assert_eq!(
         dl_log.lines().collect::<Vec<_>>(),
         [
-            "https://github.com/Skyline10124/lancet/releases/download/nightly/lancet-nightly-x86_64-unknown-linux-gnu.tar.gz",
-            "https://github.com/Skyline10124/lancet/releases/download/nightly/SHA256SUMS",
+            "https://github.com/aztr1n/lancet/releases/download/nightly/lancet-nightly-x86_64-unknown-linux-gnu.tar.gz",
+            "https://github.com/aztr1n/lancet/releases/download/nightly/SHA256SUMS",
         ]
     );
 

@@ -12,12 +12,12 @@ status: active
 | --- | --- | --- | --- |
 | 目录 | 宿主上的一个工作目录及其读写级别 | `read-dir`、`write-dir` | 节点实现的目录资源（读与写共用同一个经核验的宿主根 fd） |
 | 执行环境 | 一组工作目录挂载、只读工具、私有缓存、环境变量与资源隔离 | `exec-env` | 每次 `proc.run` 或 `proc.pipe` 新建的 `bubblewrap` 沙箱、Landlock 与 cgroup v2 叶组 |
-| 网络出口 | 允许访问的主机域名清单（`hosts`） | `egress` | 节点内的域名白名单放行代理，随 [#9](https://github.com/Skyline10124/lancet/issues/9) 实现 |
+| 网络出口 | 允许访问的主机域名清单（`hosts`） | `egress` | 节点内的域名白名单放行代理，随 [#9](https://github.com/aztr1n/lancet/issues/9) 实现 |
 
 | 概念 | 含义 | 状态持有者 | 生命周期 |
 | --- | --- | --- | --- |
 | 执行环境实例 | 一次 `proc.run` 或 `proc.pipe` 调用的隔离 `bubblewrap` 沙箱与 cgroup v2 叶组 | 节点 | 一次 `proc.run` 或 `proc.pipe` 调用 |
-| 出口代理 | 节点内按域名放行的 HTTP 代理（归 [#9](https://github.com/Skyline10124/lancet/issues/9)） | 节点 | 节点进程 |
+| 出口代理 | 节点内按域名放行的 HTTP 代理（归 [#9](https://github.com/aztr1n/lancet/issues/9)） | 节点 | 节点进程 |
 | 启动垫片 | 挂入 `/run/lancet-init` 的 PID 1 程序：施加 Landlock、按阶段建立内核管道并启动和回收前台进程、监听控制管道并经状态 fd 报告启动结果 | 执行环境实例 | 一次 `proc.run` 或 `proc.pipe` 调用 |
 
 ## 组件与职责
@@ -26,7 +26,7 @@ status: active
 | --- | --- | --- | --- |
 | 目录资源 | 经核验的宿主目录根 fd | 按根内约束直接读写宿主目录 | `read-dir`、`write-dir` 的方法 |
 | 执行环境资源 | 已解析的挂载槽位、私有家目录根 fd、固定来源的工具 fd、私有缓存根 fd、cgroup 委派根与垫片 fd | 每次 `proc.run` 或 `proc.pipe` 新建沙箱与叶组，调用结束、取消、断连或超时整组终止并回收 | `exec-env` 的方法 |
-| 出口代理 | 代理的监听与连接（归 [#9](https://github.com/Skyline10124/lancet/issues/9)） | 对照 `egress.hosts` 放行，每次外发记入回执 | `egress` 的方法；执行环境内的代理端口 |
+| 出口代理 | 代理的监听与连接（归 [#9](https://github.com/aztr1n/lancet/issues/9)） | 对照 `egress.hosts` 放行，每次外发记入回执 | `egress` 的方法；执行环境内的代理端口 |
 
 ## 目录
 
@@ -109,11 +109,11 @@ status: active
 
 ### 网络隔离
 
-当前阶段执行环境处于独立的网络命名空间，其中只有回环接口 `lo`，与宿主回环监听器隔离且无法直连外部网络。受控出网代理归 [#9](https://github.com/Skyline10124/lancet/issues/9)。
+当前阶段执行环境处于独立的网络命名空间，其中只有回环接口 `lo`，与宿主回环监听器隔离且无法直连外部网络。受控出网代理归 [#9](https://github.com/aztr1n/lancet/issues/9)。
 
 ## 网络出口
 
-网络出口代理随 [#9](https://github.com/Skyline10124/lancet/issues/9) 实现。当前版本中执行环境使用独立的网络命名空间，仅含 `lo`；待 [#9](https://github.com/Skyline10124/lancet/issues/9) 实施后按下列设计经节点代理出网：
+网络出口代理随 [#9](https://github.com/aztr1n/lancet/issues/9) 实现。当前版本中执行环境使用独立的网络命名空间，仅含 `lo`；待 [#9](https://github.com/aztr1n/lancet/issues/9) 实施后按下列设计经节点代理出网：
 
 ```mermaid
 sequenceDiagram
@@ -165,11 +165,11 @@ sequenceDiagram
 
 | 事项 | 现状 |
 | --- | --- |
-| 网络出口代理与 `egress` 句柄 | 由 [#9](https://github.com/Skyline10124/lancet/issues/9) 实现 |
+| 网络出口代理与 `egress` 句柄 | 由 [#9](https://github.com/aztr1n/lancet/issues/9) 实现 |
 
 ## 验证
 
 - `cargo xtask docs-check`：本合同的链接与锚点有效。
 - `cargo test -p lancet-node --lib --bin lancet-init`：状态管道解析器时序，以及垫片多阶段参数解码与 pipefail 退出码。
 - `cargo test -p lancet-node --test node`：目录资源的路径解析、符号链接边界与直接读写宿主，以及执行环境的挂载隔离、环境与网络隔离、私有家目录与缓存持久化、取消/断连/截止/SIGKILL 回收（含多阶段管道与 `setsid` 后代）、cgroup OOM 隔离与 `proc.run` / `proc.pipe` 回执。
-- 网络出口的测试随 [#9](https://github.com/Skyline10124/lancet/issues/9) 建立；建立后写入保证表。
+- 网络出口的测试随 [#9](https://github.com/aztr1n/lancet/issues/9) 建立；建立后写入保证表。
