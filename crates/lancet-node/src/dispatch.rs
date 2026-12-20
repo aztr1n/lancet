@@ -21,7 +21,7 @@ use wasmtime::component::{
 use wasmtime::{Engine, ResourceLimiter, Store, UpdateDeadline};
 
 use crate::exec_env::{ExecRunOutcome, HostExecEnv};
-use crate::read_dir::HostDir;
+use crate::read_dir::{HostDir, ReadError as HostReadError};
 
 wasmtime::component::bindgen!({
     world: "tool-host",
@@ -247,14 +247,21 @@ impl ToolStoreState {
 
 impl lancet::host::handles::Host for ToolStoreState {}
 
+fn map_read_error(err: HostReadError) -> lancet::host::handles::ReadError {
+    match err {
+        HostReadError::NonUtf8(msg) => lancet::host::handles::ReadError::NonUtf8(msg),
+        HostReadError::Other(msg) => lancet::host::handles::ReadError::Other(msg),
+    }
+}
+
 impl lancet::host::handles::HostReadDir for ToolStoreState {
     fn read(
         &mut self,
         self_: Resource<ReadDirResource>,
         path: String,
-    ) -> wasmtime::Result<Result<Option<String>, String>> {
+    ) -> wasmtime::Result<Result<Option<String>, lancet::host::handles::ReadError>> {
         let dir = self.table.get(&self_).map_err(wasmtime::Error::from)?;
-        Ok(dir.0.read(&path))
+        Ok(dir.0.read(&path).map_err(map_read_error))
     }
 
     fn entries(
@@ -289,9 +296,9 @@ impl lancet::host::handles::HostWriteDir for ToolStoreState {
         &mut self,
         self_: Resource<WriteDirResource>,
         path: String,
-    ) -> wasmtime::Result<Result<Option<String>, String>> {
+    ) -> wasmtime::Result<Result<Option<String>, lancet::host::handles::ReadError>> {
         let dir = self.table.get(&self_).map_err(wasmtime::Error::from)?;
-        Ok(dir.0.read(&path))
+        Ok(dir.0.read(&path).map_err(map_read_error))
     }
 
     fn write(

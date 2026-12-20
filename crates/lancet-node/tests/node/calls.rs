@@ -130,6 +130,20 @@ fn read_tools_respect_directory_and_encoding_boundaries() {
     let work = &ws.work;
     std::fs::write(work.join("a"), "第一行\nhello").unwrap();
     std::fs::write(work.join("binary"), [255]).unwrap();
+    std::fs::write(work.join("nul.bin"), b"hello\0world").unwrap();
+    std::fs::create_dir_all(work.join(".git")).unwrap();
+    std::fs::write(work.join(".git/index"), [b'D', b'I', b'R', b'C', 0, 255]).unwrap();
+    std::fs::write(work.join(".git/config"), "hello\n").unwrap();
+    std::fs::write(work.join(".gitignore"), "hello\n").unwrap();
+    std::fs::create_dir_all(work.join("crates/sub/.git")).unwrap();
+    std::fs::write(work.join("crates/sub/.git/index"), [0, 255]).unwrap();
+    std::fs::write(work.join("crates/sub/.git/config"), "hello\n").unwrap();
+    std::fs::write(
+        work.join("crates/sub/test-key.der"),
+        [0x30, 0x82, 0x01, 0xff],
+    )
+    .unwrap();
+    std::fs::write(work.join("crates/sub/lib.rs"), "pub fn hello() {}\n").unwrap();
     std::os::unix::fs::symlink("a", work.join("link")).unwrap();
     std::os::unix::fs::symlink("../node.toml", work.join("escape")).unwrap();
     let node = ws.start("", "");
@@ -147,13 +161,36 @@ fn read_tools_respect_directory_and_encoding_boundaries() {
         ),
         (
             "search",
-            json!({"pattern":"hello","glob":"a"}),
-            Some(json!([{"path":"a","line_no":2,"text":"hello"}])),
+            json!({"pattern":"hello","glob":null}),
+            Some(json!([
+                {"path":".gitignore","line_no":1,"text":"hello"},
+                {"path":"a","line_no":2,"text":"hello"},
+                {"path":"crates/sub/lib.rs","line_no":1,"text":"pub fn hello() {}"},
+                {"path":"link","line_no":2,"text":"hello"}
+            ])),
+        ),
+        (
+            "search",
+            json!({"pattern":"hello","glob":"crates/**"}),
+            Some(json!([
+                {"path":"crates/sub/lib.rs","line_no":1,"text":"pub fn hello() {}"}
+            ])),
+        ),
+        (
+            "search",
+            json!({"pattern":"hello","glob":"binary"}),
+            Some(json!([])),
+        ),
+        (
+            "search",
+            json!({"pattern":"hello","glob":".git/**"}),
+            Some(json!([
+                {"path":".git/config","line_no":1,"text":"hello"}
+            ])),
         ),
         ("read", json!({"path":"escape","missing_ok":true}), None),
         ("read", json!({"path":"binary","missing_ok":true}), None),
         ("search", json!({"pattern":"[","glob":null}), None),
-        ("search", json!({"pattern":"hello","glob":"binary"}), None),
     ]
     .into_iter()
     .enumerate()
@@ -162,10 +199,14 @@ fn read_tools_respect_directory_and_encoding_boundaries() {
         let result = run_exec(&mut stream, i as u64 + 3, req);
         match expected {
             Some(value) => {
-                assert!(matches!(result,ExecuteOutcome::Succeeded{content,..} if content==value))
+                assert!(
+                    matches!(&result, ExecuteOutcome::Succeeded { content, .. } if content == &value),
+                    "用例 {i}（{method}）期望成功并匹配 {value}，实际：{result:?}"
+                )
             }
             None => assert!(
-                matches!(result,ExecuteOutcome::Failed{error,..} if error.code=="ToolError")
+                matches!(&result, ExecuteOutcome::Failed { error, .. } if error.code == "ToolError"),
+                "用例 {i}（{method}）期望 ToolError，实际：{result:?}"
             ),
         }
     }

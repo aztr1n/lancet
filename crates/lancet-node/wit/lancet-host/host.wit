@@ -16,15 +16,23 @@ interface handles {
         stderr: string,
     }
 
+    /// 读取目录文本文件失败的原因。
+    variant read-error {
+        /// 文件不是有效的 UTF-8 文本。
+        non-utf8(string),
+        /// 其他路径、类型、权限、大小或 I/O 错误。
+        other(string),
+    }
+
     resource read-dir {
         /// 读取目录内 path 处的文本文件（大小不超过 128 MiB 的有效 UTF-8 文本）；跟随目录内相对符号链接，越界时报错；目标不存在（ENOENT）时返回 none。
-        read: func(path: string) -> result<option<string>, string>;
+        read: func(path: string) -> result<option<string>, read-error>;
         /// 列出目录内 path 处目录的直接子项（按名称 UTF-8 字节序排序）；过滤越界或悬空符号链接与非普通文件/目录，保留指向目录内文件或目录的符号链接；目标不存在（ENOENT）时返回 none。
         entries: func(path: string) -> result<option<list<entry>>, string>;
     }
     resource write-dir {
         /// 读取宿主目录内 path 处的文本文件（大小不超过 128 MiB 的有效 UTF-8 文本）；跟随目录内相对符号链接，越界时报错；目标不存在（ENOENT）时返回 none。
-        read: func(path: string) -> result<option<string>, string>;
+        read: func(path: string) -> result<option<string>, read-error>;
         /// 将 UTF-8 文本整文件直接写入宿主目录内 path 处，自动创建缺少的上级目录；替换已有普通文件时保持其权限。
         write: func(path: string, content: string) -> result<_, string>;
     }

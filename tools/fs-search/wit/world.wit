@@ -16,8 +16,8 @@ interface fs {
         text: string,
     }
 
-    /// 在目录 dir 中按正则表达式 pattern 递归搜索文本文件。
-    /// glob 为可选的区分大小写路径模式（`/` 分隔，`*` 不跨 `/`，`**` 可跨目录）；省略时搜索全部候选文件。
+    /// 在目录 dir 中按正则表达式 pattern 递归搜索文本文件，自动跳过非 UTF-8 或含 NUL 字节的二进制文件。
+    /// glob 为可选的区分大小写路径模式（`/` 分隔，`*` 不跨 `/`，`**` 可跨目录）；省略或未显式指定 `.git` 路径段时跳过 `.git` 目录。
     search: func(dir: borrow<read-dir>, pattern: string, glob: option<string>) -> result<list<search-hit>, string>;
 }
 

@@ -10,7 +10,7 @@ wit_bindgen::generate!({
 });
 
 use exports::lancet::fs_edit::fs::Guest;
-use lancet::host::handles::WriteDir;
+use lancet::host::handles::{ReadError, WriteDir};
 
 struct FsEdit;
 
@@ -22,8 +22,10 @@ impl Guest for FsEdit {
         new: String,
         all: Option<bool>,
     ) -> Result<(), String> {
-        let Some(content) = dir.read(&path)? else {
-            return Err(format!("文件不存在：{path}"));
+        let content = match dir.read(&path) {
+            Ok(Some(content)) => content,
+            Ok(None) => return Err(format!("文件不存在：{path}")),
+            Err(ReadError::NonUtf8(msg) | ReadError::Other(msg)) => return Err(msg),
         };
 
         let count = content.matches(&old).count();

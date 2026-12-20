@@ -39,6 +39,32 @@ pub struct DirEntry {
     pub is_link: bool,
 }
 
+/// 读取目录内文本文件失败的原因。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReadError {
+    /// 文件内容不是有效的 UTF-8 文本。
+    NonUtf8(String),
+    /// 路径、文件类型、权限、大小上限或 I/O 错误。
+    Other(String),
+}
+
+impl ReadError {
+    /// 取出面向调用方的错误说明文本。
+    pub fn into_message(self) -> String {
+        match self {
+            Self::NonUtf8(msg) | Self::Other(msg) => msg,
+        }
+    }
+}
+
+impl std::fmt::Display for ReadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NonUtf8(msg) | Self::Other(msg) => f.write_str(msg),
+        }
+    }
+}
+
 /// `HostDir::write_file` 的写入结果。
 pub(crate) struct WriteFileResult {
     /// 实际写入的根相对路径（有效 UTF-8）。
@@ -110,16 +136,16 @@ impl HostDir {
     }
 
     /// 读取目录内 `path` 处的 UTF-8 文本文件；目标不存在（`ENOENT`）时返回 `Ok(None)`。
-    pub fn read(&self, path: &str) -> Result<Option<String>, String> {
-        let Some(target) = self.resolve_target(path)? else {
+    pub fn read(&self, path: &str) -> Result<Option<String>, ReadError> {
+        let Some(target) = self.resolve_target(path).map_err(ReadError::Other)? else {
             return Ok(None);
         };
 
         if target.file_type == FileType::Directory {
-            return Err(format!("目标 `{path}` 是目录，不是文件"));
+            return Err(ReadError::Other(format!("目标 `{path}` 是目录，不是文件")));
         }
         if target.file_type != FileType::RegularFile {
-            return Err(format!("目标 `{path}` 不是普通文件"));
+            return Err(ReadError::Other(format!("目标 `{path}` 不是普通文件")));
         }
 
         let proc_path = format!(
@@ -127,22 +153,10 @@ impl HostDir {
             target.as_fd(&self.inner.root_fd).as_raw_fd()
         );
         let rd_fd = open(proc_path, OFlags::RDONLY | OFlags::CLOEXEC, Mode::empty())
-            .map_err(|err| format!("打开文件 `{path}` 失败：{err}"))?;
+            .map_err(|err| ReadError::Other(format!("打开文件 `{path}` 失败：{err}")))?;
         drop(target);
 
-        let limit = TOOL_MEMORY_LIMIT_BYTES as u64;
-        let file = std::fs::File::from(rd_fd);
-        let mut buf = Vec::new();
-        file.take(limit + 1)
-            .read_to_end(&mut buf)
-            .map_err(|err| format!("读取文件 `{path}` 失败：{err}"))?;
-        if buf.len() as u64 > limit {
-            return Err(format!("文件 `{path}` 大小超过单次读取上限 {limit} 字节"));
-        }
-
-        String::from_utf8(buf)
-            .map(Some)
-            .map_err(|err| format!("文件 `{path}` 不是有效的 UTF-8 文本：{err}"))
+        read_utf8_bounded(std::fs::File::from(rd_fd), path, TOOL_MEMORY_LIMIT_BYTES).map(Some)
     }
 
     /// 列出目录内 `path` 处的直接子项；目标不存在（`ENOENT`）时返回 `Ok(None)`。
@@ -621,6 +635,67 @@ impl HostDir {
     }
 }
 
+/// 分块流式校验 UTF-8 并限制读取上限，遇到非 UTF-8 二进制文件时在首块即中止读取。
+fn read_utf8_bounded(
+    mut file: std::fs::File,
+    path: &str,
+    limit: usize,
+) -> Result<String, ReadError> {
+    const CHUNK_SIZE: usize = 8 * 1024;
+    let mut text = String::new();
+    let mut buf = [0u8; 4 + CHUNK_SIZE];
+    let mut pending_len = 0usize;
+
+    loop {
+        let n = match file.read(&mut buf[pending_len..]) {
+            Ok(n) => n,
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(ReadError::Other(format!("读取文件 `{path}` 失败：{err}"))),
+        };
+        if n == 0 {
+            if pending_len > 0
+                && let Err(err) = std::str::from_utf8(&buf[..pending_len])
+            {
+                return Err(ReadError::NonUtf8(format!(
+                    "文件 `{path}` 不是有效的 UTF-8 文本：{err}"
+                )));
+            }
+            return Ok(text);
+        }
+
+        let total = pending_len + n;
+        let slice = &buf[..total];
+        match std::str::from_utf8(slice) {
+            Ok(valid) => {
+                if valid.len() > limit - text.len() {
+                    return Err(ReadError::Other(format!(
+                        "文件 `{path}` 大小超过单次读取上限 {limit} 字节"
+                    )));
+                }
+                text.push_str(valid);
+                pending_len = 0;
+            }
+            Err(err) => {
+                if err.error_len().is_some() {
+                    return Err(ReadError::NonUtf8(format!(
+                        "文件 `{path}` 不是有效的 UTF-8 文本：{err}"
+                    )));
+                }
+                let valid_up_to = err.valid_up_to();
+                if total > limit - text.len() {
+                    return Err(ReadError::Other(format!(
+                        "文件 `{path}` 大小超过单次读取上限 {limit} 字节"
+                    )));
+                }
+                let valid = std::str::from_utf8(&slice[..valid_up_to]).expect("已校验为有效 UTF-8");
+                text.push_str(valid);
+                buf.copy_within(valid_up_to..total, 0);
+                pending_len = total - valid_up_to;
+            }
+        }
+    }
+}
+
 fn write_atomic_in_dir(
     parent_fd: BorrowedFd<'_>,
     leaf: &OsStr,
@@ -702,4 +777,53 @@ fn rel_to_queue(rel: &Path, require_dir: bool) -> VecDeque<OsString> {
         queue.push_back(OsString::from("."));
     }
     queue
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read_bytes(bytes: &[u8], limit: usize) -> Result<String, ReadError> {
+        let dir = tempfile::tempdir().expect("创建临时目录失败");
+        let path = dir.path().join("sample");
+        std::fs::write(&path, bytes).expect("写入测试文件失败");
+        let file = std::fs::File::open(&path).expect("打开测试文件失败");
+        read_utf8_bounded(file, "sample", limit)
+    }
+
+    #[test]
+    fn read_utf8_bounded_handles_multibyte_chunk_boundaries() {
+        // 构造跨越 8 KiB 分块边界的多字节 UTF-8 字符（每个汉字占 3 字节）。
+        let mut expected = "a".repeat(8 * 1024 + 3);
+        expected.push_str("中文跨块验证");
+        expected.push_str(&"b".repeat(8 * 1024));
+        expected.push_str("结尾汉字");
+        let actual = read_bytes(expected.as_bytes(), expected.len()).expect("应成功读取跨块 UTF-8");
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn read_utf8_bounded_classifies_non_utf8_before_size_limit() {
+        let mut oversized_binary = vec![b'x'; 128];
+        oversized_binary[10] = 0xff;
+        oversized_binary.extend_from_slice(&vec![b'y'; 16 * 1024]);
+        assert!(matches!(
+            read_bytes(&oversized_binary, 64),
+            Err(ReadError::NonUtf8(_))
+        ));
+
+        // 末尾出现截断的不完整多字节 UTF-8 序列也须判为 NonUtf8。
+        let truncated = [b'a', b'b', 0xe4, 0xb8];
+        assert!(matches!(
+            read_bytes(&truncated, 64),
+            Err(ReadError::NonUtf8(_))
+        ));
+
+        // 合法 UTF-8 超过上限时返回 Other（而非 NonUtf8）。
+        let oversized_text = "a".repeat(65);
+        assert!(matches!(
+            read_bytes(oversized_text.as_bytes(), 64),
+            Err(ReadError::Other(msg)) if msg.contains("超过单次读取上限")
+        ));
+    }
 }

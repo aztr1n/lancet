@@ -11,7 +11,7 @@ wit_bindgen::generate!({
 
 use exports::lancet::fs_search::fs::{Guest, SearchHit};
 use globset::{GlobBuilder, GlobMatcher};
-use lancet::host::handles::ReadDir;
+use lancet::host::handles::{ReadDir, ReadError};
 use regex::Regex;
 
 struct FsSearch;
@@ -34,9 +34,13 @@ impl Guest for FsSearch {
             ),
             None => None,
         };
+        // 未显式指定 `.git` 路径段时跳过 `.git/` 目录，避免全仓搜索撞到版本库元数据。
+        let skip_git = glob
+            .as_deref()
+            .is_none_or(|pat| !pat.split('/').any(|seg| seg == ".git"));
 
         let mut hits = Vec::new();
-        search_dir(dir, "", &re, glob_matcher.as_ref(), &mut hits)?;
+        search_dir(dir, "", &re, glob_matcher.as_ref(), skip_git, &mut hits)?;
         hits.sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.line_no.cmp(&b.line_no)));
         Ok(hits)
     }
@@ -47,6 +51,7 @@ fn search_dir(
     rel_dir: &str,
     re: &Regex,
     glob_matcher: Option<&GlobMatcher>,
+    skip_git: bool,
     hits: &mut Vec<SearchHit>,
 ) -> Result<(), String> {
     let query = if rel_dir.is_empty() { "." } else { rel_dir };
@@ -55,28 +60,31 @@ fn search_dir(
     };
 
     for entry in entries {
-        let rel_path = if rel_dir.is_empty() {
-            entry.name
-        } else {
-            format!("{rel_dir}/{}", entry.name)
-        };
-
         if entry.is_dir {
-            if !entry.is_link {
-                search_dir(dir, &rel_path, re, glob_matcher, hits)?;
+            if entry.is_link || (skip_git && entry.name == ".git") {
+                continue;
             }
+            let rel_path = join_rel(rel_dir, &entry.name);
+            search_dir(dir, &rel_path, re, glob_matcher, skip_git, hits)?;
             continue;
         }
 
+        let rel_path = join_rel(rel_dir, &entry.name);
         if let Some(matcher) = glob_matcher
             && !matcher.is_match(&rel_path)
         {
             continue;
         }
 
-        let Some(content) = dir.read(&rel_path)? else {
-            continue;
+        let content = match dir.read(&rel_path) {
+            Ok(Some(content)) => content,
+            Ok(None) | Err(ReadError::NonUtf8(_)) => continue,
+            Err(ReadError::Other(msg)) => return Err(msg),
         };
+        if content.as_bytes().contains(&0) {
+            continue;
+        }
+
         for (idx, line) in content.lines().enumerate() {
             if re.is_match(line) {
                 hits.push(SearchHit {
@@ -89,6 +97,14 @@ fn search_dir(
     }
 
     Ok(())
+}
+
+fn join_rel(rel_dir: &str, name: &str) -> String {
+    if rel_dir.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{rel_dir}/{name}")
+    }
 }
 
 export!(FsSearch);
