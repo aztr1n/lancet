@@ -25,7 +25,7 @@ status: active
 
 | 表 | 键 | 含义 |
 | --- | --- | --- |
-| `[node]` | `name` | 必填的[节点名](https://github.com/Skyline10124/lattice/blob/994b99e377adeb3ef18444701a0df98ca23d8267/docs/architecture/cxp/protocol.md#节点名与连接)，也是套接字文件名的主干 |
+| `[node]` | `name` | 必填的[节点名](https://github.com/Skyline10124/lattice/blob/6367f5888f396239efc0f1f3c992dbe9de6f5832/docs/architecture/cxp/protocol.md#节点名与连接)，也是套接字文件名的主干 |
 | `[node]` | `state_dir` | [节点状态目录](#节点状态目录)的宿主路径；必填 |
 | `[node]` | `receipt_retention_ms` | 回执明细的保留期，单位毫秒，自结算起计算；可省略，默认 `2592000000`（30 天） |
 | `[[dir]]` | `name` | 工作目录名，即目录句柄名 |
@@ -57,7 +57,7 @@ systemd-run --user --scope -p Delegate=yes /绝对路径/lancet-node /绝对路�
 - 宿主路径（`state_dir`、`dir.path`、`env.tools`、`env.caches`、`env.path`）写成绝对路径，或以 `~/` 开头；`~/` 表示节点进程的 `HOME`。
 - `dir.path` 必须是已存在的目录。
 - `env.mounts` 中的名称必须是某个 `[[dir]]` 的 `name`；`env.egress` 必须是某个 `[[egress]]` 的 `name`。
-- `dir.name`、`env.name` 与 `egress.name` 共用一个命名空间，必须是合法的 [Starlark 标识符](https://github.com/Skyline10124/lattice/blob/994b99e377adeb3ef18444701a0df98ca23d8267/docs/architecture/cxp/protocol.md#目录与形状校验)，跨表和表内均须唯一。错误信息指出表名与条目名。
+- `dir.name`、`env.name` 与 `egress.name` 共用一个命名空间，必须是合法的 [Starlark 标识符](https://github.com/Skyline10124/lattice/blob/6367f5888f396239efc0f1f3c992dbe9de6f5832/docs/architecture/cxp/protocol.md#目录与形状校验)，跨表和表内均须唯一。错误信息指出表名与条目名。
 - 配置中出现上表以外的键（`vars` 中的变量名除外），或违反上面任一条时，节点报错退出。
 
 配置形态示意：
@@ -99,7 +99,7 @@ hosts = ["index.crates.io", "static.crates.io"]
 
 ## 启动校验
 
-节点进程的 `HOME` 必须为非空绝对路径。节点按 [CXP 连接合同](https://github.com/Skyline10124/lattice/blob/994b99e377adeb3ef18444701a0df98ca23d8267/docs/architecture/cxp/protocol.md#节点名与连接)创建目录，持有 `$HOME/.lattice/nodes/<name>.lock` 独占锁后，清理旧套接字并绑定同目录下的 `<name>.sock`。
+节点进程的 `HOME` 必须为非空绝对路径。节点按 [CXP 连接合同](https://github.com/Skyline10124/lattice/blob/6367f5888f396239efc0f1f3c992dbe9de6f5832/docs/architecture/cxp/protocol.md#节点名与连接)创建目录，持有 `$HOME/.lattice/nodes/<name>.lock` 独占锁后，清理旧套接字并绑定同目录下的 `<name>.sock`。
 
 节点在监听前校验下列条件。任一项不满足时，节点报出违反的规则、环境或条目名、失败的操作与相关路径后退出。
 
@@ -124,8 +124,8 @@ hosts = ["index.crates.io", "static.crates.io"]
 
 | 路径 | 内容 | 规则所在 |
 | --- | --- | --- |
-| `node_id` | 节点身份（一行小写带连字符的 UUID v4） | [版本与握手](https://github.com/Skyline10124/lattice/blob/994b99e377adeb3ef18444701a0df98ca23d8267/docs/architecture/cxp/protocol.md#版本与握手) |
-| `calls/` | 调用记录账本与回执（`<sha256>.json`） | [调用记录与围栏](https://github.com/Skyline10124/lattice/blob/994b99e377adeb3ef18444701a0df98ca23d8267/docs/architecture/cxp/protocol.md#调用记录与围栏) |
+| `node_id` | 节点身份（一行小写带连字符的 UUID v4） | [版本与握手](https://github.com/Skyline10124/lattice/blob/6367f5888f396239efc0f1f3c992dbe9de6f5832/docs/architecture/cxp/protocol.md#版本与握手) |
+| `calls/` | 调用记录账本与回执（`<sha256>.json`） | [调用记录与围栏](https://github.com/Skyline10124/lattice/blob/6367f5888f396239efc0f1f3c992dbe9de6f5832/docs/architecture/cxp/protocol.md#调用记录与围栏) |
 | `envs/<env.name>/home/` | 执行环境的私有家目录，权限 `0700`，跨调用与节点重启保留 | [执行环境](host-resources.md#执行环境) |
 | `envs/<env.name>/caches/<sha256>/` | 执行环境的私有缓存副本（键为缓存原路径 UTF-8 字节的 SHA-256），首次 `FICLONE` 播种，跨调用与重启复用 | [执行环境](host-resources.md#执行环境) |
 
@@ -139,7 +139,7 @@ hosts = ["index.crates.io", "static.crates.io"]
 
 ## 环境简述与 `seam` 边集
 
-节点在启动时用 `Catalog::new` 构造并校验静态目录，不保存技能索引。`private_paths` 依次列出配置文件和节点状态目录的真实路径。节点用[操作与记录声明](tools.md#声明加载)、环境简述和下表所列授权计算[目录摘要](https://github.com/Skyline10124/lattice/blob/9b3dbbbdec42279c88e6fb2a925503ab09b4c07a/docs/architecture/cxp/protocol.md#目录与形状校验)。`skills` 开关和索引内容均不参与摘要。
+节点在启动时用 `Catalog::new` 构造并校验静态目录，不保存技能索引。`private_paths` 依次列出配置文件和节点状态目录的真实路径。节点用[操作与记录声明](tools.md#声明加载)、环境简述和下表所列授权计算[目录摘要](https://github.com/Skyline10124/lattice/blob/6367f5888f396239efc0f1f3c992dbe9de6f5832/docs/architecture/cxp/protocol.md#目录与形状校验)。`skills` 开关和索引内容均不参与摘要。
 
 | 句柄条目的字段 | 取值 |
 | --- | --- |
@@ -181,7 +181,7 @@ for 每个网络出口 n:
 | 机密性 `d ⇒ n` | 不授予 `d`，或不授予 `n` |
 | 机密性 `e ⇒ n` | 不授予 `e`，或不授予 `n`；要缩小 `e` 暴露的内容，只在 `tools` 中列需要的路径 |
 
-机密性边覆盖跨调用传递的内容。[调用方](https://github.com/Skyline10124/lattice/blob/994b99e377adeb3ef18444701a0df98ca23d8267/docs/architecture/cxp/gateway.md)根据各节点的目录核对跨节点路径，以及工作目录与 LATTICE 配置、状态目录的重叠。
+机密性边覆盖跨调用传递的内容。[调用方](https://github.com/Skyline10124/lattice/blob/6367f5888f396239efc0f1f3c992dbe9de6f5832/docs/architecture/cxp/gateway.md)根据各节点的目录核对跨节点路径，以及工作目录与 LATTICE 配置、状态目录的重叠。
 
 ## 技能索引
 
@@ -194,7 +194,7 @@ for 每个网络出口 n:
 | `name` | 与子目录同名的字符串，含 1 至 64 个小写 ASCII 字母、数字或连字符 |
 | `description` | 去除首尾空白后非空的字符串，原值至多 1,024 个 Unicode 字符 |
 
-目录或文件缺失时跳过。目录列举、文件读取或解析失败时，节点向标准错误写明句柄、相对路径和原因，继续扫描。每项保留名称、描述、工作目录句柄名及相对该工作目录的文件路径。节点用共享的静态目录和本次完整索引构造 `DescribeOk`，网关在解码时按[目录上限](https://github.com/Skyline10124/lattice/blob/9b3dbbbdec42279c88e6fb2a925503ab09b4c07a/docs/architecture/cxp/protocol.md#目录与形状校验)拒绝超限索引。
+目录或文件缺失时跳过。目录列举、文件读取或解析失败时，节点向标准错误写明句柄、相对路径和原因，继续扫描。每项保留名称、描述、工作目录句柄名及相对该工作目录的文件路径。节点用共享的静态目录和本次完整索引构造 `DescribeOk`，网关在解码时按[目录上限](https://github.com/Skyline10124/lattice/blob/6367f5888f396239efc0f1f3c992dbe9de6f5832/docs/architecture/cxp/protocol.md#目录与形状校验)拒绝超限索引。
 
 ## 保证
 

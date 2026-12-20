@@ -3,7 +3,7 @@
 
 # `lancet-node` 工作指引
 
-本 crate 实现 Linux 软件工作区的 CXP 节点。先读[根指引](../../AGENTS.md)、[工程规范](../../docs/development/engineering.md)、[节点总览](../../docs/architecture/lancet-node/README.md)和 [CXP 协议](https://github.com/Skyline10124/lattice/blob/994b99e377adeb3ef18444701a0df98ca23d8267/docs/architecture/cxp/protocol.md)，再按修改范围读下表中的合同。
+本 crate 实现 Linux 软件工作区的 CXP 节点。先读[根指引](../../AGENTS.md)、[工程规范](../../docs/development/engineering.md)、[节点总览](../../docs/architecture/lancet-node/README.md)和 [CXP 协议](https://github.com/Skyline10124/lattice/blob/6367f5888f396239efc0f1f3c992dbe9de6f5832/docs/architecture/cxp/protocol.md)，再按修改范围读下表中的合同。
 
 | 范围 | 入口与职责 | 合同 |
 | --- | --- | --- |

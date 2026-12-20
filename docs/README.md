@@ -21,7 +21,7 @@
 ## 架构合同
 
 - [`lancet-node`](architecture/lancet-node/README.md) 提供 CXP 节点的配置、技能索引、操作分发、宿主资源与恢复规则。
-- LATTICE 维护 [CXP 协议](https://github.com/Skyline10124/lattice/blob/994b99e377adeb3ef18444701a0df98ca23d8267/docs/architecture/cxp/protocol.md)、[网关](https://github.com/Skyline10124/lattice/blob/994b99e377adeb3ef18444701a0df98ca23d8267/docs/architecture/cxp/gateway.md)与[脚本进程](https://github.com/Skyline10124/lattice/blob/994b99e377adeb3ef18444701a0df98ca23d8267/docs/architecture/cxp/act.md)合同。
+- LATTICE 维护 [CXP 协议](https://github.com/Skyline10124/lattice/blob/6367f5888f396239efc0f1f3c992dbe9de6f5832/docs/architecture/cxp/protocol.md)、[网关](https://github.com/Skyline10124/lattice/blob/6367f5888f396239efc0f1f3c992dbe9de6f5832/docs/architecture/cxp/gateway.md)与[脚本进程](https://github.com/Skyline10124/lattice/blob/6367f5888f396239efc0f1f3c992dbe9de6f5832/docs/architecture/cxp/act.md)合同。
 
 ## 架构决策
 

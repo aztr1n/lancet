@@ -4,7 +4,7 @@ status: active
 
 # LANCET 领域术语
 
-本文件是本仓库唯一的领域术语表，提供节点侧概念的简短定义、关键区别与合同入口；完整规则由对应合同维护。协议与脚本术语（CXP、CXP 节点、操作、`node_id`、`catalog_digest`、回执、调用记录、围栏、effect、句柄、`seam`、`residue`、环境简述、`act` 等）见 [LATTICE 术语表](https://github.com/Skyline10124/lattice/blob/994b99e377adeb3ef18444701a0df98ca23d8267/docs/reference/glossary.md)、[CXP 合同](https://github.com/Skyline10124/lattice/blob/994b99e377adeb3ef18444701a0df98ca23d8267/docs/architecture/cxp/protocol.md)与[脚本进程合同](https://github.com/Skyline10124/lattice/blob/994b99e377adeb3ef18444701a0df98ca23d8267/docs/architecture/cxp/act.md)。
+本文件是本仓库唯一的领域术语表，提供节点侧概念的简短定义、关键区别与合同入口；完整规则由对应合同维护。协议与脚本术语（CXP、CXP 节点、操作、`node_id`、`catalog_digest`、回执、调用记录、围栏、effect、句柄、`seam`、`residue`、环境简述、`act` 等）见 [LATTICE 术语表](https://github.com/Skyline10124/lattice/blob/6367f5888f396239efc0f1f3c992dbe9de6f5832/docs/reference/glossary.md)、[CXP 合同](https://github.com/Skyline10124/lattice/blob/6367f5888f396239efc0f1f3c992dbe9de6f5832/docs/architecture/cxp/protocol.md)与[脚本进程合同](https://github.com/Skyline10124/lattice/blob/6367f5888f396239efc0f1f3c992dbe9de6f5832/docs/architecture/cxp/act.md)。
 
 ## 术语
 
