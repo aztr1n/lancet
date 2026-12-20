@@ -129,7 +129,29 @@ fn read_tools_respect_directory_and_encoding_boundaries() {
     let ws = Workspace::new();
     let work = &ws.work;
     std::fs::write(work.join("a"), "第一行\nhello").unwrap();
-    std::fs::write(work.join("binary"), [255]).unwrap();
+    let mut binary = vec![b'a'; 9000];
+    binary.push(0xff);
+    std::fs::write(work.join("binary"), &binary).unwrap();
+    std::fs::write(work.join("nul.bin"), b"hello\0world").unwrap();
+    for (name, mib) in [("sparse-127.bin", 127u64), ("sparse-129.bin", 129)] {
+        std::fs::File::create(work.join(name))
+            .unwrap()
+            .set_len(mib * 1024 * 1024)
+            .unwrap();
+    }
+    std::fs::create_dir_all(work.join(".git")).unwrap();
+    std::fs::write(work.join(".git/index"), [b'D', b'I', b'R', b'C', 0, 255]).unwrap();
+    std::fs::write(work.join(".git/config"), "hello\n").unwrap();
+    std::fs::write(work.join(".gitignore"), "hello\n").unwrap();
+    std::fs::create_dir_all(work.join("crates/sub/.git")).unwrap();
+    std::fs::write(work.join("crates/sub/.git/index"), [0, 255]).unwrap();
+    std::fs::write(work.join("crates/sub/.git/config"), "hello\n").unwrap();
+    std::fs::write(
+        work.join("crates/sub/test-key.der"),
+        [0x30, 0x82, 0x01, 0xff],
+    )
+    .unwrap();
+    std::fs::write(work.join("crates/sub/lib.rs"), "pub fn hello() {}\n").unwrap();
     std::os::unix::fs::symlink("a", work.join("link")).unwrap();
     std::os::unix::fs::symlink("../node.toml", work.join("escape")).unwrap();
     let node = ws.start("", "");
@@ -138,22 +160,69 @@ fn read_tools_respect_directory_and_encoding_boundaries() {
         (
             "read",
             json!({"path":"link","missing_ok":null}),
-            Some(json!("第一行\nhello")),
+            Ok(json!("第一行\nhello")),
         ),
         (
             "list",
             json!({"path":"absent","missing_ok":true}),
-            Some(Value::Null),
+            Ok(Value::Null),
         ),
         (
             "search",
-            json!({"pattern":"hello","glob":"a"}),
-            Some(json!([{"path":"a","line_no":2,"text":"hello"}])),
+            json!({"pattern":"hello","glob":null}),
+            Ok(json!([
+                {"path":".gitignore","line_no":1,"text":"hello"},
+                {"path":"a","line_no":2,"text":"hello"},
+                {"path":"crates/sub/lib.rs","line_no":1,"text":"pub fn hello() {}"},
+                {"path":"link","line_no":2,"text":"hello"}
+            ])),
         ),
-        ("read", json!({"path":"escape","missing_ok":true}), None),
-        ("read", json!({"path":"binary","missing_ok":true}), None),
-        ("search", json!({"pattern":"[","glob":null}), None),
-        ("search", json!({"pattern":"hello","glob":"binary"}), None),
+        (
+            "search",
+            json!({"pattern":"hello","glob":"crates/**"}),
+            Ok(json!([
+                {"path":"crates/sub/lib.rs","line_no":1,"text":"pub fn hello() {}"}
+            ])),
+        ),
+        (
+            "search",
+            json!({"pattern":"hello","glob":"binary"}),
+            Ok(json!([])),
+        ),
+        (
+            "search",
+            json!({"pattern":"hello","glob":".git/**"}),
+            Ok(json!([
+                {"path":".git/config","line_no":1,"text":"hello"}
+            ])),
+        ),
+        (
+            "read",
+            json!({"path":"nul.bin","missing_ok":null}),
+            Ok(json!("hello\0world")),
+        ),
+        (
+            "edit",
+            json!({"path":"nul.bin","old":"hello","new":"hi","all":null}),
+            Ok(Value::Null),
+        ),
+        (
+            "search",
+            json!({"pattern":"hi","glob":"nul.bin"}),
+            Ok(json!([])),
+        ),
+        ("read", json!({"path":"escape","missing_ok":true}), Err("")),
+        (
+            "read",
+            json!({"path":"binary","missing_ok":true}),
+            Err("index 9000"),
+        ),
+        (
+            "read",
+            json!({"path":"sparse-129.bin","missing_ok":null}),
+            Err("超过单次读取上限"),
+        ),
+        ("search", json!({"pattern":"[","glob":null}), Err("")),
     ]
     .into_iter()
     .enumerate()
@@ -161,12 +230,21 @@ fn read_tools_respect_directory_and_encoding_boundaries() {
         let req = request(id(&i.to_string()), &digest, "work", method, args);
         let result = run_exec(&mut stream, i as u64 + 3, req);
         match expected {
-            Some(value) => {
-                assert!(matches!(result,ExecuteOutcome::Succeeded{content,..} if content==value))
+            Ok(value) => {
+                assert!(
+                    matches!(&result, ExecuteOutcome::Succeeded { content, .. } if content == &value),
+                    "用例 {i}（{method}）期望成功并匹配 {value}，实际：{result:?}"
+                )
             }
-            None => assert!(
-                matches!(result,ExecuteOutcome::Failed{error,..} if error.code=="ToolError")
+            Err(needle) => assert!(
+                matches!(
+                    &result,
+                    ExecuteOutcome::Failed { error, .. }
+                        if error.code == "ToolError" && error.message.contains(needle)
+                ),
+                "用例 {i}（{method}）期望含 `{needle}` 的 ToolError，实际：{result:?}"
             ),
         }
     }
+    assert_eq!(std::fs::read(work.join("nul.bin")).unwrap(), b"hi\0world");
 }

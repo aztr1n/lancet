@@ -169,8 +169,17 @@ fn rejects_foreign_and_incompatible_host_imports() {
                 r#"
                 package lancet:host@0.1.0;
                 interface handles {
+                    enum nul-policy {
+                        allow,
+                        reject,
+                    }
+                    variant read-error {
+                        non-utf8(string),
+                        contains-nul,
+                        other(string),
+                    }
                     resource read-dir {
-                        read: func(path: string) -> result<option<string>, string>;
+                        read: func(path: string, nul-policy: nul-policy) -> result<option<string>, read-error>;
                     }
                 }
                 "#,
