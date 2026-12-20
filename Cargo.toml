@@ -25,7 +25,7 @@ anyhow = "1"
 cargo_metadata = "0.19"
 clap = { version = "4", features = ["derive", "env"] }
 globset = "0.4"
-lattice-cxp = { git = "https://github.com/Skyline10124/lattice.git", rev = "6367f5888f396239efc0f1f3c992dbe9de6f5832" }
+lattice-cxp = { git = "https://github.com/aztr1n/lattice.git", rev = "6367f5888f396239efc0f1f3c992dbe9de6f5832" }
 libc = "0.2"
 regex = "1"
 rustix = { version = "1", features = ["fs"] }

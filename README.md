@@ -8,7 +8,7 @@
 
 ## 定位与状态
 
-`lancet-node` 通过 [CXP v2](https://github.com/Skyline10124/lattice/blob/6367f5888f396239efc0f1f3c992dbe9de6f5832/docs/architecture/cxp/protocol.md) 提供文件读取、搜索、写入、编辑、进程和管道操作。节点按工作目录与执行环境授权，报告可用技能，持久保存每次调用的回执。
+`lancet-node` 通过 [CXP v2](https://github.com/aztr1n/lattice/blob/6367f5888f396239efc0f1f3c992dbe9de6f5832/docs/architecture/cxp/protocol.md) 提供文件读取、搜索、写入、编辑、进程和管道操作。节点按工作目录与执行环境授权，报告可用技能，持久保存每次调用的回执。
 
 ## 安装
 
@@ -35,7 +35,7 @@ cargo build -p lancet-node
 target/debug/lancet-node /绝对路径/node.toml
 ```
 
-LATTICE 通过[节点名](https://github.com/Skyline10124/lattice/blob/6367f5888f396239efc0f1f3c992dbe9de6f5832/docs/architecture/cxp/protocol.md#节点名与连接)连接节点。
+LATTICE 通过[节点名](https://github.com/aztr1n/lattice/blob/6367f5888f396239efc0f1f3c992dbe9de6f5832/docs/architecture/cxp/protocol.md#节点名与连接)连接节点。
 
 ## 环境要求与验证
 
