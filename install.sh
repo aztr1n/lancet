@@ -145,7 +145,7 @@ EOF
     trap 'exit 143' TERM
     download_dir=$(mktemp -d "${TMPDIR:-/tmp}/lancet-download.XXXXXX")
 
-    base=https://github.com/Skyline10124/lancet/releases/download/nightly
+    base=https://github.com/aztr1n/lancet/releases/download/nightly
     archive=lancet-nightly-x86_64-unknown-linux-gnu.tar.gz
     printf '正在下载 LANCET nightly…\n'
     for file in "$archive" SHA256SUMS; do

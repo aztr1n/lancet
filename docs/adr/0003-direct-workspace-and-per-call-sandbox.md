@@ -8,7 +8,7 @@ status: accepted
 
 ## 背景
 
-2026-11-21，维护者决定彻底简化 `lancet-node` 的工作区模型，不再采用影子工作区、发布事务（[#7](https://github.com/Skyline10124/lancet/issues/7)）以及多轮 Git 专用设计。
+2026-11-21，维护者决定彻底简化 `lancet-node` 的工作区模型，不再采用影子工作区、发布事务（[#7](https://github.com/aztr1n/lancet/issues/7)）以及多轮 Git 专用设计。
 
 维护者原话：
 
@@ -23,7 +23,7 @@ status: accepted
 1. **可写目录直接写宿主。** 可写目录直接对应宿主目录，写入立即生效。节点不保留前态，不撤回，不生成 diff；取消影子工作区、待定改动、内置 `commit()` 与 `discard()`，以及 `fs.status`、`fs.diff`、`fs.reset`。
 2. **取消路径规则与 Git 特判。** 取消 `[[dir]]` 中的路径规则 `hidden` 与 `regenerable`，授予的目录整体可见。Git 不做专门处理，`.git` 与目录中的其他文件、目录一视同仁。
 3. **直接写入的回执口径。** 每次实际修改宿主的直接写入在回执中记一条 `Write`：`action = "write"`，`residue = NotRetained`，`diff` 为空，`diff_truncated = false`。`lancet-protocol` 协议本身不变。
-4. **执行环境随 [#8](https://github.com/Skyline10124/lancet/issues/8) 实现。** 每次 `proc.*` 调用新建执行环境，调用结束、超限或取消时整组终止；具体细节随 [#8](https://github.com/Skyline10124/lancet/issues/8) 定。
+4. **执行环境随 [#8](https://github.com/aztr1n/lancet/issues/8) 实现。** 每次 `proc.*` 调用新建执行环境，调用结束、超限或取消时整组终止；具体细节随 [#8](https://github.com/aztr1n/lancet/issues/8) 定。
 
 ## 归属
 

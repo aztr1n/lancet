@@ -12,11 +12,11 @@ status: accepted
 
 | 方面 | 现状 | 出处 |
 | --- | --- | --- |
-| 协议 | `lancet-protocol` 定义节点协议 v1：帧、五个操作、零重放、围栏、五种结局与回执；`lancet-tool-decl` 定义 API 工具声明的共享类型 | [ADR 0001](0001-lancet-protocol.md)、[协议合同](https://github.com/Skyline10124/lancet/blob/82e30547ca4a19a67677d29372a9e43e905c330a/docs/architecture/lancet-protocol.md) |
-| `act` | `lancet-node` 对模型只暴露 `act`：`lancet-act` 的 Starlark 解释器以 WASM 组件在节点内运行，脚本经句柄方法调用 API 工具；`act` 的说明是由声明渲染的 `.pyi` 类型存根 | [ADR 0002 第 2 节](0002-lancet-node-api-tools-and-act.md#2-唯一的定义单元是-api-工具对外唯一工具是-act)、[`act` 合同](https://github.com/Skyline10124/lancet/blob/82e30547ca4a19a67677d29372a9e43e905c330a/docs/architecture/lancet-node/act.md) |
-| 回执 | 每次 API 工具调用在回执的 `steps` 中只记 `{tool, outcome}`，effect 按整次 `act` 汇总 | [分发](https://github.com/Skyline10124/lancet/blob/82e30547ca4a19a67677d29372a9e43e905c330a/docs/architecture/lancet-node/tools.md#分发) |
-| 单次返回窗口 | 8 MiB（8,388,608 字节），大于协议 v1 的 `MAX_OUTPUT_LIMIT`（8,372,092 字节） | [分发](https://github.com/Skyline10124/lancet/blob/82e30547ca4a19a67677d29372a9e43e905c330a/docs/architecture/lancet-node/tools.md#分发)、[`execute` 的受理与结局](https://github.com/Skyline10124/lancet/blob/82e30547ca4a19a67677d29372a9e43e905c330a/docs/architecture/lancet-protocol.md#execute-的受理与结局) |
-| MCP | ADR 0001 否决以 MCP 为主协议；第三方 MCP 服务器计划经独立的桥接进程接入 | [协议合同的范围之外](https://github.com/Skyline10124/lancet/blob/82e30547ca4a19a67677d29372a9e43e905c330a/docs/architecture/lancet-protocol.md#范围之外) |
+| 协议 | `lancet-protocol` 定义节点协议 v1：帧、五个操作、零重放、围栏、五种结局与回执；`lancet-tool-decl` 定义 API 工具声明的共享类型 | [ADR 0001](0001-lancet-protocol.md)、[协议合同](https://github.com/aztr1n/lancet/blob/82e30547ca4a19a67677d29372a9e43e905c330a/docs/architecture/lancet-protocol.md) |
+| `act` | `lancet-node` 对模型只暴露 `act`：`lancet-act` 的 Starlark 解释器以 WASM 组件在节点内运行，脚本经句柄方法调用 API 工具；`act` 的说明是由声明渲染的 `.pyi` 类型存根 | [ADR 0002 第 2 节](0002-lancet-node-api-tools-and-act.md#2-唯一的定义单元是-api-工具对外唯一工具是-act)、[`act` 合同](https://github.com/aztr1n/lancet/blob/82e30547ca4a19a67677d29372a9e43e905c330a/docs/architecture/lancet-node/act.md) |
+| 回执 | 每次 API 工具调用在回执的 `steps` 中只记 `{tool, outcome}`，effect 按整次 `act` 汇总 | [分发](https://github.com/aztr1n/lancet/blob/82e30547ca4a19a67677d29372a9e43e905c330a/docs/architecture/lancet-node/tools.md#分发) |
+| 单次返回窗口 | 8 MiB（8,388,608 字节），大于协议 v1 的 `MAX_OUTPUT_LIMIT`（8,372,092 字节） | [分发](https://github.com/aztr1n/lancet/blob/82e30547ca4a19a67677d29372a9e43e905c330a/docs/architecture/lancet-node/tools.md#分发)、[`execute` 的受理与结局](https://github.com/aztr1n/lancet/blob/82e30547ca4a19a67677d29372a9e43e905c330a/docs/architecture/lancet-protocol.md#execute-的受理与结局) |
+| MCP | ADR 0001 否决以 MCP 为主协议；第三方 MCP 服务器计划经独立的桥接进程接入 | [协议合同的范围之外](https://github.com/aztr1n/lancet/blob/82e30547ca4a19a67677d29372a9e43e905c330a/docs/architecture/lancet-protocol.md#范围之外) |
 
 ### 问题
 

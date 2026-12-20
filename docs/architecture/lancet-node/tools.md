@@ -4,7 +4,7 @@ status: active
 
 # API 工具与工具基座
 
-工具基座将每个 [API 工具](../../reference/glossary.md#术语)映射为一个 CXP 操作。宿主通过 [`lancet:host`](../../../crates/lancet-node/wit/lancet-host/host.wit) 提供资源，调用方按[目录声明](https://github.com/Skyline10124/lattice/blob/6367f5888f396239efc0f1f3c992dbe9de6f5832/docs/architecture/cxp/protocol.md#目录与形状校验)组织参数。
+工具基座将每个 [API 工具](../../reference/glossary.md#术语)映射为一个 CXP 操作。宿主通过 [`lancet:host`](../../../crates/lancet-node/wit/lancet-host/host.wit) 提供资源，调用方按[目录声明](https://github.com/aztr1n/lattice/blob/6367f5888f396239efc0f1f3c992dbe9de6f5832/docs/architecture/cxp/protocol.md#目录与形状校验)组织参数。
 
 ## 工具声明
 
@@ -17,21 +17,21 @@ status: active
 | `borrow<exec-env>` | `ExecEnv` | 已授予 `e`，每个挂载的槽位、目录名和读写模式均满足要求 | `Exec(e)` 和每个可写挂载的 `Write(d)` |
 | `borrow<egress>` | `Egress` | 已授予 `n` | `Emit(n)` |
 
-分发器在构造时核对每个执行环境的挂载槽位、目录名和读写权限，任一不符则启动失败。构造后槽位与挂载关系固定。操作声明只列直接效果种类，受理时按已核对的可写挂载展开允许的效果。网络出口资源注入由 [#9](https://github.com/Skyline10124/lancet/issues/9) 实现。
+分发器在构造时核对每个执行环境的挂载槽位、目录名和读写权限，任一不符则启动失败。构造后槽位与挂载关系固定。操作声明只列直接效果种类，受理时按已核对的可写挂载展开允许的效果。网络出口资源注入由 [#9](https://github.com/aztr1n/lancet/issues/9) 实现。
 
 ## 声明加载
 
 1. 节点构建时用 `wit-component` 封装工具模块，附加包含带注释 WIT 包的顶层 `lancet:wit` 自定义段。组件只能导入与当前 `lancet:host` 兼容的接口。
 2. 包中恰有一个 world。逐一比较组件和文档导出的接口，忽略注释后签名须一致，并按 world 核对导入类型。函数、记录与字段保留非空原始说明，导入的宿主记录说明取自宿主 WIT。
-3. 句柄参数保留位置供运行时注入。其余参数依次写入 `params`。方法、参数、字段名中的连字符改为下划线，记录名按连字符分段并将各段首字母大写。布尔、字符串、整数、浮点、列表、可选值和记录映射为 [CXP 类型](https://github.com/Skyline10124/lattice/blob/6367f5888f396239efc0f1f3c992dbe9de6f5832/docs/architecture/cxp/protocol.md#目录与形状校验)。各位宽整数统一声明为 `Int`，浮点统一声明为 `Float`。可选形参须连续位于末尾，`option` 不能直接嵌套 `option`。返回值可以为空、直接值或以字符串为错误类型的 `result`。
+3. 句柄参数保留位置供运行时注入。其余参数依次写入 `params`。方法、参数、字段名中的连字符改为下划线，记录名按连字符分段并将各段首字母大写。布尔、字符串、整数、浮点、列表、可选值和记录映射为 [CXP 类型](https://github.com/aztr1n/lattice/blob/6367f5888f396239efc0f1f3c992dbe9de6f5832/docs/architecture/cxp/protocol.md#目录与形状校验)。各位宽整数统一声明为 `Int`，浮点统一声明为 `Float`。可选形参须连续位于末尾，`option` 不能直接嵌套 `option`。返回值可以为空、直接值或以字符串为错误类型的 `result`。
 4. 按上表的目标种类检查方法唯一性，包括 `WriteDir` 上的只读操作。跨组件同名记录的字段、类型与说明必须完全一致，目录按首次出现顺序收录。任一核对失败即终止构建并报告原因。
 5. 构建脚本与运行时共用引擎配置，工具声明与预编译组件成对嵌入节点。启动时反序列化、预链接，并从组件保留 WIT 参数位宽。
 
 ## 分发
 
-节点按 [CXP 受理规则](https://github.com/Skyline10124/lattice/blob/6367f5888f396239efc0f1f3c992dbe9de6f5832/docs/architecture/cxp/protocol.md#受理与结局)查重并比较目录摘要，然后核对 `output_limit`、句柄是否已授权以及该句柄是否支持请求的方法。`arguments` 必须是键集合恰好等于形参名集合的对象，缺省的可选值也要传 `null`。节点在登记 `Pending` 前将参数一次转换为 WIT 值，核对整数范围、浮点有限性与 `f32` 范围。执行线程直接使用已准备的实参。
+节点按 [CXP 受理规则](https://github.com/aztr1n/lattice/blob/6367f5888f396239efc0f1f3c992dbe9de6f5832/docs/architecture/cxp/protocol.md#受理与结局)查重并比较目录摘要，然后核对 `output_limit`、句柄是否已授权以及该句柄是否支持请求的方法。`arguments` 必须是键集合恰好等于形参名集合的对象，缺省的可选值也要传 `null`。节点在登记 `Pending` 前将参数一次转换为 WIT 值，核对整数范围、浮点有限性与 `f32` 范围。执行线程直接使用已准备的实参。
 
-成功值按 [CXP 值编码](https://github.com/Skyline10124/lattice/blob/6367f5888f396239efc0f1f3c992dbe9de6f5832/docs/architecture/cxp/protocol.md#值的-json-编码)返回。`Unit` 和 `Result { ok: null }` 成功时返回 `null`。记录保留所有字段，包括值为 `null` 的字段。紧凑 UTF-8 JSON 的长度等于 `output_limit` 时允许返回，超过时提示用 `proc.pipe` 先过滤。
+成功值按 [CXP 值编码](https://github.com/aztr1n/lattice/blob/6367f5888f396239efc0f1f3c992dbe9de6f5832/docs/architecture/cxp/protocol.md#值的-json-编码)返回。`Unit` 和 `Result { ok: null }` 成功时返回 `null`。记录保留所有字段，包括值为 `null` 的字段。紧凑 UTF-8 JSON 的长度等于 `output_limit` 时允许返回，超过时提示用 `proc.pipe` 先过滤。
 
 每次调用独立记录实际效果。宿主写入内容变化时记 `Write`，目标为真实根相对路径，`action` 为 `write`，`residue` 为 `NotRetained`，不保存差异。垫片确认首段启动后记一条变更列表为空的 `Exec`，原生进程的文件写入不逐项记录。结算时按受理时的效果集合逐条核对，失败或中断仍保留已经发生的效果。
 
@@ -52,7 +52,7 @@ status: active
 
 ## API 工具
 
-以下示例采用[脚本进程的调用语法](https://github.com/Skyline10124/lattice/blob/6367f5888f396239efc0f1f3c992dbe9de6f5832/docs/architecture/cxp/act.md#参数与值的转换)。`read` 和 `list` 默认在目标缺失时报错，`missing_ok = True` 时返回 `None`。`edit` 默认要求恰好匹配一次，`all = True` 时要求至少一次并替换全部。
+以下示例采用[脚本进程的调用语法](https://github.com/aztr1n/lattice/blob/6367f5888f396239efc0f1f3c992dbe9de6f5832/docs/architecture/cxp/act.md#参数与值的转换)。`read` 和 `list` 默认在目标缺失时报错，`missing_ok = True` 时返回 `None`。`edit` 默认要求恰好匹配一次，`all = True` 时要求至少一次并替换全部。
 
 只读工具的调用示例与行为，`d` 为 `ReadDir`（`WriteDir` 同样具备这些方法）：
 
