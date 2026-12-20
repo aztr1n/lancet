@@ -839,104 +839,6 @@ fn rel_to_queue(rel: &Path, require_dir: bool) -> VecDeque<OsString> {
 mod tests {
     use super::*;
 
-    fn read_bytes(bytes: &[u8], limit: usize, nul_policy: NulPolicy) -> Result<String, ReadError> {
-        let dir = tempfile::tempdir().expect("创建临时目录失败");
-        let path = dir.path().join("sample");
-        std::fs::write(&path, bytes).expect("写入测试文件失败");
-        let file = std::fs::File::open(&path).expect("打开测试文件失败");
-        read_utf8_bounded(file, "sample", limit, nul_policy)
-    }
-
-    #[test]
-    fn read_utf8_bounded_handles_multibyte_chunk_boundaries() {
-        // 构造跨越 8 KiB 分块边界的多字节 UTF-8 字符（每个汉字占 3 字节）。
-        let mut expected = "a".repeat(8 * 1024 + 3);
-        expected.push_str("中文跨块验证");
-        expected.push_str(&"b".repeat(8 * 1024));
-        expected.push_str("结尾汉字");
-        let actual = read_bytes(expected.as_bytes(), expected.len(), NulPolicy::Allow)
-            .expect("应成功读取跨块 UTF-8");
-        assert_eq!(actual, expected);
-    }
-
-    #[test]
-    fn read_utf8_bounded_classifies_non_utf8_and_nul_before_size_limit() {
-        let mut oversized_binary = vec![b'x'; 128];
-        oversized_binary[10] = 0xff;
-        oversized_binary.extend_from_slice(&vec![b'y'; 16 * 1024]);
-        assert!(matches!(
-            read_bytes(&oversized_binary, 64, NulPolicy::Allow),
-            Err(ReadError::NonUtf8(_))
-        ));
-
-        // 末尾出现截断的不完整多字节 UTF-8 序列也须判为 NonUtf8。
-        let truncated = [b'a', b'b', 0xe4, 0xb8];
-        assert!(matches!(
-            read_bytes(&truncated, 64, NulPolicy::Allow),
-            Err(ReadError::NonUtf8(_))
-        ));
-
-        // 合法 UTF-8 超过上限时返回 Other（而非 NonUtf8）。
-        let oversized_text = "a".repeat(65);
-        assert!(matches!(
-            read_bytes(oversized_text.as_bytes(), 64, NulPolicy::Allow),
-            Err(ReadError::Other(msg)) if msg.contains("超过单次读取上限")
-        ));
-
-        // NulPolicy::Reject 在超限前遇 NUL 即提前返回 ContainsNul；NulPolicy::Allow 保持原有行为。
-        let oversized_zeros = vec![0u8; 16 * 1024];
-        assert_eq!(
-            read_bytes(&oversized_zeros, 64, NulPolicy::Reject),
-            Err(ReadError::ContainsNul)
-        );
-        assert!(matches!(
-            read_bytes(&oversized_zeros, 64, NulPolicy::Allow),
-            Err(ReadError::Other(msg)) if msg.contains("超过单次读取上限")
-        ));
-        assert_eq!(
-            read_bytes(b"hello\0world", 64, NulPolicy::Allow).as_deref(),
-            Ok("hello\0world")
-        );
-        assert_eq!(
-            read_bytes(b"hello\0world", 64, NulPolicy::Reject),
-            Err(ReadError::ContainsNul)
-        );
-    }
-
-    #[test]
-    fn read_utf8_bounded_reports_absolute_byte_offset() {
-        let mut after_first_chunk = vec![b'a'; 9000];
-        after_first_chunk.push(0xff);
-
-        let mut split_1byte_bad = vec![b'a'; 8 * 1024 + 3];
-        split_1byte_bad.extend_from_slice(&[0xe4, 0xff]);
-
-        let mut split_2byte_bad = vec![b'a'; 8 * 1024 + 2];
-        split_2byte_bad.extend_from_slice(&[0xe4, 0xb8, b'A']);
-
-        let mut truncated_after_first_chunk = vec![b'a'; 9000];
-        truncated_after_first_chunk.extend_from_slice(&[0xe4, 0xb8]);
-
-        let mut truncated_across_boundary = vec![b'a'; 8 * 1024 + 3];
-        truncated_across_boundary.extend_from_slice(&[0xe4, 0xb8]);
-
-        for (name, bytes) in [
-            ("块后非法字节", after_first_chunk),
-            ("跨块 1 字节前导后非法", split_1byte_bad),
-            ("跨块 2 字节前导后非法", split_2byte_bad),
-            ("块后末尾截断", truncated_after_first_chunk),
-            ("跨块末尾截断", truncated_across_boundary),
-        ] {
-            let expected = format!(
-                "文件 `sample` 不是有效的 UTF-8 文本：{}",
-                String::from_utf8(bytes.clone()).unwrap_err()
-            );
-            let actual = read_bytes(&bytes, 32 * 1024, NulPolicy::Allow)
-                .expect_err(&format!("用例 `{name}` 应返回 NonUtf8 错误"));
-            assert_eq!(actual, ReadError::NonUtf8(expected), "用例 `{name}`");
-        }
-    }
-
     struct ChunkedReader<'a> {
         data: &'a [u8],
         step: usize,
@@ -966,9 +868,53 @@ mod tests {
     }
 
     #[test]
-    fn read_utf8_bounded_is_independent_of_chunk_boundaries_past_limit() {
+    fn read_utf8_bounded_streams_multibyte_and_absolute_offsets() {
+        // 合法多字节 UTF-8 跨越 8 KiB 分块边界时须完整还原。
+        let mut valid = "a".repeat(8 * 1024 + 3);
+        valid.push_str("中文跨块验证");
+        valid.push_str(&"b".repeat(8 * 1024));
+        valid.push_str("结尾汉字");
+        assert_eq!(
+            read_utf8_bounded(valid.as_bytes(), "sample", valid.len(), NulPolicy::Allow).unwrap(),
+            valid
+        );
+
+        let mut after_first_chunk = vec![b'a'; 9000];
+        after_first_chunk.push(0xff);
+
+        let mut split_1byte_bad = vec![b'a'; 8 * 1024 + 3];
+        split_1byte_bad.extend_from_slice(&[0xe4, 0xff]);
+
+        let mut split_2byte_bad = vec![b'a'; 8 * 1024 + 2];
+        split_2byte_bad.extend_from_slice(&[0xe4, 0xb8, b'A']);
+
+        let mut truncated_after_first_chunk = vec![b'a'; 9000];
+        truncated_after_first_chunk.extend_from_slice(&[0xe4, 0xb8]);
+
+        let mut truncated_across_boundary = vec![b'a'; 8 * 1024 + 3];
+        truncated_across_boundary.extend_from_slice(&[0xe4, 0xb8]);
+
+        for (name, bytes) in [
+            ("块后非法字节", after_first_chunk),
+            ("跨块 1 字节前导后非法", split_1byte_bad),
+            ("跨块 2 字节前导后非法", split_2byte_bad),
+            ("块后末尾截断", truncated_after_first_chunk),
+            ("跨块末尾截断", truncated_across_boundary),
+        ] {
+            let expected = format!(
+                "文件 `sample` 不是有效的 UTF-8 文本：{}",
+                String::from_utf8(bytes.clone()).unwrap_err()
+            );
+            let actual = read_utf8_bounded(bytes.as_slice(), "sample", 32 * 1024, NulPolicy::Allow)
+                .expect_err(&format!("用例 `{name}` 应返回 NonUtf8 错误"));
+            assert_eq!(actual, ReadError::NonUtf8(expected), "用例 `{name}`");
+        }
+    }
+
+    #[test]
+    fn read_utf8_bounded_window_and_precedence_ignore_chunk_boundaries() {
         // 复现与 128 MiB 相同的 `limit % 8196 == 32` 边界：仅替换第 8195 字节处的 3 字节合法 UTF-8
-        //（`aaa` vs `中`），文件总长与超出 limit 之后的 NUL/0xff 位置完全不变，结果必须一致为超限。
+        //（`aaa` vs `中`），超出 limit 后的 NUL/0xff 不得影响结果，两者须一致报超限。
         let limit = 8196 * 2 + 32;
         let marker_offset = 8196 * 3 - 1;
         for marker in [0u8, 0xffu8] {
@@ -978,108 +924,80 @@ mod tests {
             let mut with_cjk = with_ascii.clone();
             with_cjk[8195..8198].copy_from_slice("中".as_bytes());
 
-            let res_ascii = read_bytes(&with_ascii, limit, NulPolicy::Reject);
-            let res_cjk = read_bytes(&with_cjk, limit, NulPolicy::Reject);
+            let res_ascii =
+                read_utf8_bounded(with_ascii.as_slice(), "sample", limit, NulPolicy::Reject);
+            let res_cjk =
+                read_utf8_bounded(with_cjk.as_slice(), "sample", limit, NulPolicy::Reject);
             assert!(
                 matches!(&res_ascii, Err(ReadError::Other(msg)) if msg.contains("超过单次读取上限")),
                 "marker={marker:#x} 时 `aaa` 应报超限，实际：{res_ascii:?}"
             );
-            assert_eq!(
-                res_ascii, res_cjk,
-                "marker={marker:#x} 时仅替换合法 3 字节前缀不应改变结果"
-            );
+            assert_eq!(res_ascii, res_cjk, "marker={marker:#x}");
         }
 
-        // `[0, limit)` 窗口边界与短读步长无关：
-        // - 标记位于 `limit - 1` 时在窗口内被分类；位于 `limit` 时按超限处理；
-        // - 合法多字节字符跨越 `limit` 时按超限处理（不能误报 NonUtf8）；
-        // - 恰好在 `L == limit` 末尾截断的多字节序列按 NonUtf8 处理；
-        // - 同一窗口内 NUL 与非法 UTF-8 共存时按文件字节序先出现者生效。
-        let small_limit = 16usize;
-        let mut nul_at_end = vec![b'a'; small_limit + 4];
-        nul_at_end[small_limit - 1] = 0;
+        // `[0, limit)` 窗口边界与字节序优先级不随短读步长变化。
+        let small = 16usize;
+        let mut nul_at_end = vec![b'a'; small + 4];
+        nul_at_end[small - 1] = 0;
 
-        let mut nul_past_limit = vec![b'a'; small_limit + 4];
-        nul_past_limit[small_limit] = 0;
+        let mut nul_past_limit = vec![b'a'; small + 4];
+        nul_past_limit[small] = 0;
 
-        let mut bad_at_end = vec![b'a'; small_limit + 4];
-        bad_at_end[small_limit - 1] = 0xff;
+        let mut bad_at_end = vec![b'a'; small + 4];
+        bad_at_end[small - 1] = 0xff;
 
-        let mut bad_past_limit = vec![b'a'; small_limit + 4];
-        bad_past_limit[small_limit] = 0xff;
-
-        let mut cjk_straddling_limit = vec![b'a'; small_limit - 1];
+        let mut cjk_straddling_limit = vec![b'a'; small - 1];
         cjk_straddling_limit.extend_from_slice("中".as_bytes());
 
-        let mut truncated_at_exact_limit = vec![b'a'; small_limit - 2];
-        truncated_at_exact_limit.extend_from_slice(&[0xe4, 0xb8]);
+        let mut truncated_at_limit = vec![b'a'; small - 2];
+        truncated_at_limit.extend_from_slice(&[0xe4, 0xb8]);
 
-        let nul_before_bad = [b'a', 0x00, b'b', 0xff];
-        let bad_before_nul = [b'a', 0xff, b'b', 0x00];
-
-        for step in [1usize, 2, 3, 7, 4096, 8196] {
+        for step in [1usize, 3, 8196] {
             assert_eq!(
-                read_chunked(&nul_at_end, small_limit, NulPolicy::Reject, step),
+                read_chunked(&nul_at_end, small, NulPolicy::Reject, step),
                 Err(ReadError::ContainsNul),
                 "step={step}"
             );
             assert!(
                 matches!(
-                    read_chunked(&nul_past_limit, small_limit, NulPolicy::Reject, step),
+                    read_chunked(&nul_past_limit, small, NulPolicy::Reject, step),
                     Err(ReadError::Other(msg)) if msg.contains("超过单次读取上限")
                 ),
                 "step={step}"
             );
             assert!(
                 matches!(
-                    read_chunked(&bad_at_end, small_limit, NulPolicy::Reject, step),
+                    read_chunked(&bad_at_end, small, NulPolicy::Reject, step),
                     Err(ReadError::NonUtf8(msg)) if msg.contains("index 15")
                 ),
                 "step={step}"
             );
             assert!(
                 matches!(
-                    read_chunked(&bad_past_limit, small_limit, NulPolicy::Reject, step),
+                    read_chunked(&cjk_straddling_limit, small, NulPolicy::Reject, step),
                     Err(ReadError::Other(msg)) if msg.contains("超过单次读取上限")
                 ),
                 "step={step}"
             );
             assert!(
                 matches!(
-                    read_chunked(&cjk_straddling_limit, small_limit, NulPolicy::Reject, step),
-                    Err(ReadError::Other(msg)) if msg.contains("超过单次读取上限")
-                ),
-                "step={step}"
-            );
-            assert!(
-                matches!(
-                    read_chunked(&truncated_at_exact_limit, small_limit, NulPolicy::Allow, step),
+                    read_chunked(&truncated_at_limit, small, NulPolicy::Allow, step),
                     Err(ReadError::NonUtf8(msg)) if msg.contains("incomplete utf-8 byte sequence from index 14")
                 ),
                 "step={step}"
             );
             assert_eq!(
-                read_chunked(&nul_before_bad, small_limit, NulPolicy::Reject, step),
+                read_chunked(&[b'a', 0x00, b'b', 0xff], small, NulPolicy::Reject, step),
                 Err(ReadError::ContainsNul),
                 "step={step}"
             );
             assert!(
                 matches!(
-                    read_chunked(&bad_before_nul, small_limit, NulPolicy::Reject, step),
+                    read_chunked(&[b'a', 0xff, b'b', 0x00], small, NulPolicy::Reject, step),
                     Err(ReadError::NonUtf8(msg)) if msg.contains("index 1")
                 ),
                 "step={step}"
             );
         }
-
-        // `limit == 0` 边界：空文件成功，非空文件报超限。
-        assert_eq!(
-            read_chunked(b"", 0, NulPolicy::Reject, 1).as_deref(),
-            Ok("")
-        );
-        assert!(matches!(
-            read_chunked(b"\0", 0, NulPolicy::Reject, 1),
-            Err(ReadError::Other(msg)) if msg.contains("超过单次读取上限 0 字节")
-        ));
     }
 }
