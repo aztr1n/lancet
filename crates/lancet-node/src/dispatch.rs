@@ -21,7 +21,7 @@ use wasmtime::component::{
 use wasmtime::{Engine, ResourceLimiter, Store, UpdateDeadline};
 
 use crate::exec_env::{ExecRunOutcome, HostExecEnv};
-use crate::read_dir::{HostDir, ReadError as HostReadError};
+use crate::read_dir::{HostDir, NulPolicy as HostNulPolicy, ReadError as HostReadError};
 
 wasmtime::component::bindgen!({
     world: "tool-host",
@@ -247,9 +247,17 @@ impl ToolStoreState {
 
 impl lancet::host::handles::Host for ToolStoreState {}
 
+fn map_nul_policy(policy: lancet::host::handles::NulPolicy) -> HostNulPolicy {
+    match policy {
+        lancet::host::handles::NulPolicy::Allow => HostNulPolicy::Allow,
+        lancet::host::handles::NulPolicy::Reject => HostNulPolicy::Reject,
+    }
+}
+
 fn map_read_error(err: HostReadError) -> lancet::host::handles::ReadError {
     match err {
         HostReadError::NonUtf8(msg) => lancet::host::handles::ReadError::NonUtf8(msg),
+        HostReadError::ContainsNul => lancet::host::handles::ReadError::ContainsNul,
         HostReadError::Other(msg) => lancet::host::handles::ReadError::Other(msg),
     }
 }
@@ -259,9 +267,13 @@ impl lancet::host::handles::HostReadDir for ToolStoreState {
         &mut self,
         self_: Resource<ReadDirResource>,
         path: String,
+        nul_policy: lancet::host::handles::NulPolicy,
     ) -> wasmtime::Result<Result<Option<String>, lancet::host::handles::ReadError>> {
         let dir = self.table.get(&self_).map_err(wasmtime::Error::from)?;
-        Ok(dir.0.read(&path).map_err(map_read_error))
+        Ok(dir
+            .0
+            .read(&path, map_nul_policy(nul_policy))
+            .map_err(map_read_error))
     }
 
     fn entries(
@@ -296,9 +308,12 @@ impl lancet::host::handles::HostWriteDir for ToolStoreState {
         &mut self,
         self_: Resource<WriteDirResource>,
         path: String,
-    ) -> wasmtime::Result<Result<Option<String>, lancet::host::handles::ReadError>> {
+    ) -> wasmtime::Result<Result<Option<String>, String>> {
         let dir = self.table.get(&self_).map_err(wasmtime::Error::from)?;
-        Ok(dir.0.read(&path).map_err(map_read_error))
+        Ok(dir
+            .0
+            .read(&path, HostNulPolicy::Allow)
+            .map_err(HostReadError::into_message))
     }
 
     fn write(

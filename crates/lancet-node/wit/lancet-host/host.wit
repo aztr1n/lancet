@@ -16,23 +16,33 @@ interface handles {
         stderr: string,
     }
 
+    /// 读取文本文件时的 NUL 字节处理策略。
+    enum nul-policy {
+        /// 允许合法 UTF-8 文本中包含 NUL 字节。
+        allow,
+        /// 将含 NUL 字节的文件按二进制在分块读取期间提前中止。
+        reject,
+    }
+
     /// 读取目录文本文件失败的原因。
     variant read-error {
         /// 文件不是有效的 UTF-8 文本。
         non-utf8(string),
+        /// 在拒绝 NUL 策略下遇到 NUL 字节。
+        contains-nul,
         /// 其他路径、类型、权限、大小或 I/O 错误。
         other(string),
     }
 
     resource read-dir {
-        /// 读取目录内 path 处的文本文件（大小不超过 128 MiB 的有效 UTF-8 文本）；跟随目录内相对符号链接，越界时报错；目标不存在（ENOENT）时返回 none。
-        read: func(path: string) -> result<option<string>, read-error>;
+        /// 读取目录内 path 处的文本文件（大小不超过 128 MiB 的有效 UTF-8 文本）；跟随目录内相对符号链接，越界时报错；目标不存在（ENOENT）时返回 none；nul-policy 控制是否在分块读取时遇 NUL 提前中止。
+        read: func(path: string, nul-policy: nul-policy) -> result<option<string>, read-error>;
         /// 列出目录内 path 处目录的直接子项（按名称 UTF-8 字节序排序）；过滤越界或悬空符号链接与非普通文件/目录，保留指向目录内文件或目录的符号链接；目标不存在（ENOENT）时返回 none。
         entries: func(path: string) -> result<option<list<entry>>, string>;
     }
     resource write-dir {
         /// 读取宿主目录内 path 处的文本文件（大小不超过 128 MiB 的有效 UTF-8 文本）；跟随目录内相对符号链接，越界时报错；目标不存在（ENOENT）时返回 none。
-        read: func(path: string) -> result<option<string>, read-error>;
+        read: func(path: string) -> result<option<string>, string>;
         /// 将 UTF-8 文本整文件直接写入宿主目录内 path 处，自动创建缺少的上级目录；替换已有普通文件时保持其权限。
         write: func(path: string, content: string) -> result<_, string>;
     }

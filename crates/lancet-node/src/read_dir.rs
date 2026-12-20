@@ -39,11 +39,22 @@ pub struct DirEntry {
     pub is_link: bool,
 }
 
+/// 读取文本文件时的 NUL 字节处理策略。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NulPolicy {
+    /// 允许合法 UTF-8 文本中包含 NUL 字节。
+    Allow,
+    /// 在分块读取期间遇 NUL 字节即按二进制提前中止。
+    Reject,
+}
+
 /// 读取目录内文本文件失败的原因。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReadError {
     /// 文件内容不是有效的 UTF-8 文本。
     NonUtf8(String),
+    /// 在 `NulPolicy::Reject` 策略下遇到 NUL 字节。
+    ContainsNul,
     /// 路径、文件类型、权限、大小上限或 I/O 错误。
     Other(String),
 }
@@ -53,6 +64,7 @@ impl ReadError {
     pub fn into_message(self) -> String {
         match self {
             Self::NonUtf8(msg) | Self::Other(msg) => msg,
+            Self::ContainsNul => "文件包含 NUL 字节，不是纯文本".to_owned(),
         }
     }
 }
@@ -61,6 +73,7 @@ impl std::fmt::Display for ReadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::NonUtf8(msg) | Self::Other(msg) => f.write_str(msg),
+            Self::ContainsNul => f.write_str("文件包含 NUL 字节，不是纯文本"),
         }
     }
 }
@@ -136,7 +149,7 @@ impl HostDir {
     }
 
     /// 读取目录内 `path` 处的 UTF-8 文本文件；目标不存在（`ENOENT`）时返回 `Ok(None)`。
-    pub fn read(&self, path: &str) -> Result<Option<String>, ReadError> {
+    pub fn read(&self, path: &str, nul_policy: NulPolicy) -> Result<Option<String>, ReadError> {
         let Some(target) = self.resolve_target(path).map_err(ReadError::Other)? else {
             return Ok(None);
         };
@@ -156,7 +169,13 @@ impl HostDir {
             .map_err(|err| ReadError::Other(format!("打开文件 `{path}` 失败：{err}")))?;
         drop(target);
 
-        read_utf8_bounded(std::fs::File::from(rd_fd), path, TOOL_MEMORY_LIMIT_BYTES).map(Some)
+        read_utf8_bounded(
+            std::fs::File::from(rd_fd),
+            path,
+            TOOL_MEMORY_LIMIT_BYTES,
+            nul_policy,
+        )
+        .map(Some)
     }
 
     /// 列出目录内 `path` 处的直接子项；目标不存在（`ENOENT`）时返回 `Ok(None)`。
@@ -635,11 +654,12 @@ impl HostDir {
     }
 }
 
-/// 分块流式校验 UTF-8 并限制读取上限，遇到非 UTF-8 二进制文件时在首块即中止读取。
+/// 分块流式校验 UTF-8 并限制读取上限；遇非 UTF-8（以及 `NulPolicy::Reject` 下的 NUL 字节）时即刻中止读取。
 fn read_utf8_bounded(
     mut file: std::fs::File,
     path: &str,
     limit: usize,
+    nul_policy: NulPolicy,
 ) -> Result<String, ReadError> {
     const CHUNK_SIZE: usize = 8 * 1024;
     let mut text = String::new();
@@ -656,14 +676,17 @@ fn read_utf8_bounded(
             if pending_len > 0
                 && let Err(err) = std::str::from_utf8(&buf[..pending_len])
             {
-                return Err(ReadError::NonUtf8(format!(
-                    "文件 `{path}` 不是有效的 UTF-8 文本：{err}"
-                )));
+                return Err(ReadError::NonUtf8(format_utf8_error(path, text.len(), err)));
             }
             return Ok(text);
         }
 
         let total = pending_len + n;
+        // `buf[..pending_len]` 只含有效 UTF-8 多字节前导字节，不含 NUL，只扫新读入段即可。
+        if nul_policy == NulPolicy::Reject && buf[pending_len..total].contains(&0) {
+            return Err(ReadError::ContainsNul);
+        }
+
         let slice = &buf[..total];
         match std::str::from_utf8(slice) {
             Ok(valid) => {
@@ -677,9 +700,7 @@ fn read_utf8_bounded(
             }
             Err(err) => {
                 if err.error_len().is_some() {
-                    return Err(ReadError::NonUtf8(format!(
-                        "文件 `{path}` 不是有效的 UTF-8 文本：{err}"
-                    )));
+                    return Err(ReadError::NonUtf8(format_utf8_error(path, text.len(), err)));
                 }
                 let valid_up_to = err.valid_up_to();
                 if total > limit - text.len() {
@@ -693,6 +714,18 @@ fn read_utf8_bounded(
                 pending_len = total - valid_up_to;
             }
         }
+    }
+}
+
+fn format_utf8_error(path: &str, base_offset: usize, err: std::str::Utf8Error) -> String {
+    let index = base_offset + err.valid_up_to();
+    match err.error_len() {
+        Some(len) => format!(
+            "文件 `{path}` 不是有效的 UTF-8 文本：invalid utf-8 sequence of {len} bytes from index {index}"
+        ),
+        None => format!(
+            "文件 `{path}` 不是有效的 UTF-8 文本：incomplete utf-8 byte sequence from index {index}"
+        ),
     }
 }
 
@@ -783,12 +816,12 @@ fn rel_to_queue(rel: &Path, require_dir: bool) -> VecDeque<OsString> {
 mod tests {
     use super::*;
 
-    fn read_bytes(bytes: &[u8], limit: usize) -> Result<String, ReadError> {
+    fn read_bytes(bytes: &[u8], limit: usize, nul_policy: NulPolicy) -> Result<String, ReadError> {
         let dir = tempfile::tempdir().expect("创建临时目录失败");
         let path = dir.path().join("sample");
         std::fs::write(&path, bytes).expect("写入测试文件失败");
         let file = std::fs::File::open(&path).expect("打开测试文件失败");
-        read_utf8_bounded(file, "sample", limit)
+        read_utf8_bounded(file, "sample", limit, nul_policy)
     }
 
     #[test]
@@ -798,32 +831,86 @@ mod tests {
         expected.push_str("中文跨块验证");
         expected.push_str(&"b".repeat(8 * 1024));
         expected.push_str("结尾汉字");
-        let actual = read_bytes(expected.as_bytes(), expected.len()).expect("应成功读取跨块 UTF-8");
+        let actual = read_bytes(expected.as_bytes(), expected.len(), NulPolicy::Allow)
+            .expect("应成功读取跨块 UTF-8");
         assert_eq!(actual, expected);
     }
 
     #[test]
-    fn read_utf8_bounded_classifies_non_utf8_before_size_limit() {
+    fn read_utf8_bounded_classifies_non_utf8_and_nul_before_size_limit() {
         let mut oversized_binary = vec![b'x'; 128];
         oversized_binary[10] = 0xff;
         oversized_binary.extend_from_slice(&vec![b'y'; 16 * 1024]);
         assert!(matches!(
-            read_bytes(&oversized_binary, 64),
+            read_bytes(&oversized_binary, 64, NulPolicy::Allow),
             Err(ReadError::NonUtf8(_))
         ));
 
         // 末尾出现截断的不完整多字节 UTF-8 序列也须判为 NonUtf8。
         let truncated = [b'a', b'b', 0xe4, 0xb8];
         assert!(matches!(
-            read_bytes(&truncated, 64),
+            read_bytes(&truncated, 64, NulPolicy::Allow),
             Err(ReadError::NonUtf8(_))
         ));
 
         // 合法 UTF-8 超过上限时返回 Other（而非 NonUtf8）。
         let oversized_text = "a".repeat(65);
         assert!(matches!(
-            read_bytes(oversized_text.as_bytes(), 64),
+            read_bytes(oversized_text.as_bytes(), 64, NulPolicy::Allow),
             Err(ReadError::Other(msg)) if msg.contains("超过单次读取上限")
         ));
+
+        // NulPolicy::Reject 在超限前遇 NUL 即提前返回 ContainsNul；NulPolicy::Allow 保持原有行为。
+        let oversized_zeros = vec![0u8; 16 * 1024];
+        assert_eq!(
+            read_bytes(&oversized_zeros, 64, NulPolicy::Reject),
+            Err(ReadError::ContainsNul)
+        );
+        assert!(matches!(
+            read_bytes(&oversized_zeros, 64, NulPolicy::Allow),
+            Err(ReadError::Other(msg)) if msg.contains("超过单次读取上限")
+        ));
+        assert_eq!(
+            read_bytes(b"hello\0world", 64, NulPolicy::Allow).as_deref(),
+            Ok("hello\0world")
+        );
+        assert_eq!(
+            read_bytes(b"hello\0world", 64, NulPolicy::Reject),
+            Err(ReadError::ContainsNul)
+        );
+    }
+
+    #[test]
+    fn read_utf8_bounded_reports_absolute_byte_offset() {
+        let mut after_first_chunk = vec![b'a'; 9000];
+        after_first_chunk.push(0xff);
+
+        let mut split_1byte_bad = vec![b'a'; 8 * 1024 + 3];
+        split_1byte_bad.extend_from_slice(&[0xe4, 0xff]);
+
+        let mut split_2byte_bad = vec![b'a'; 8 * 1024 + 2];
+        split_2byte_bad.extend_from_slice(&[0xe4, 0xb8, b'A']);
+
+        let mut truncated_after_first_chunk = vec![b'a'; 9000];
+        truncated_after_first_chunk.extend_from_slice(&[0xe4, 0xb8]);
+
+        let mut truncated_across_boundary = vec![b'a'; 8 * 1024 + 3];
+        truncated_across_boundary.extend_from_slice(&[0xe4, 0xb8]);
+
+        for (name, bytes) in [
+            ("块后非法字节", after_first_chunk),
+            ("跨块 1 字节前导后非法", split_1byte_bad),
+            ("跨块 2 字节前导后非法", split_2byte_bad),
+            ("块后末尾截断", truncated_after_first_chunk),
+            ("跨块末尾截断", truncated_across_boundary),
+        ] {
+            let expected = format!(
+                "文件 `sample` 不是有效的 UTF-8 文本：{}",
+                String::from_utf8(bytes.clone()).unwrap_err()
+            );
+            let actual = read_bytes(&bytes, 32 * 1024, NulPolicy::Allow)
+                .expect_err(&format!("用例 `{name}` 应返回 NonUtf8 错误"));
+            assert_eq!(actual, ReadError::NonUtf8(expected), "用例 `{name}`");
+        }
     }
 }

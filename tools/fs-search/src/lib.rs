@@ -11,7 +11,7 @@ wit_bindgen::generate!({
 
 use exports::lancet::fs_search::fs::{Guest, SearchHit};
 use globset::{GlobBuilder, GlobMatcher};
-use lancet::host::handles::{ReadDir, ReadError};
+use lancet::host::handles::{NulPolicy, ReadDir, ReadError};
 use regex::Regex;
 
 struct FsSearch;
@@ -76,14 +76,11 @@ fn search_dir(
             continue;
         }
 
-        let content = match dir.read(&rel_path) {
+        let content = match dir.read(&rel_path, NulPolicy::Reject) {
             Ok(Some(content)) => content,
-            Ok(None) | Err(ReadError::NonUtf8(_)) => continue,
+            Ok(None) | Err(ReadError::NonUtf8(_) | ReadError::ContainsNul) => continue,
             Err(ReadError::Other(msg)) => return Err(msg),
         };
-        if content.as_bytes().contains(&0) {
-            continue;
-        }
 
         for (idx, line) in content.lines().enumerate() {
             if re.is_match(line) {

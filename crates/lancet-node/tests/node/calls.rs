@@ -211,3 +211,137 @@ fn read_tools_respect_directory_and_encoding_boundaries() {
         }
     }
 }
+
+#[test]
+fn search_skips_large_nul_sparse_files_and_read_reports_absolute_utf8_offset() {
+    let ws = Workspace::new();
+    let work = &ws.work;
+    std::fs::write(work.join("a.txt"), "hello\n").unwrap();
+    std::fs::write(work.join("nul.txt"), b"hello\0world").unwrap();
+    let mut offset_bytes = vec![b'a'; 9000];
+    offset_bytes.push(0xff);
+    std::fs::write(work.join("offset.bin"), &offset_bytes).unwrap();
+
+    let node = ws.start("", "");
+    let (mut stream, digest) = connect_ready(&node);
+    let mut req_id = 3u64;
+
+    // 127 / 128 / 129 MiB 全零稀疏文件须在宿主分块读取期间遇 NUL 提前跳过，不影响 a.txt 命中。
+    let sparse_path = work.join("b.bin");
+    for mib in [127u64, 128, 129] {
+        let file = std::fs::File::create(&sparse_path).unwrap();
+        file.set_len(mib * 1024 * 1024).unwrap();
+        drop(file);
+
+        let req = request(
+            id(&format!("search-{mib}")),
+            &digest,
+            "work",
+            "search",
+            json!({"pattern":"hello","glob":null}),
+        );
+        let result = run_exec(&mut stream, req_id, req);
+        req_id += 1;
+        assert!(
+            matches!(
+                &result,
+                ExecuteOutcome::Succeeded { content, .. }
+                    if content == &json!([{"path":"a.txt","line_no":1,"text":"hello"}])
+            ),
+            "{mib} MiB 全零稀疏文件存在时 search 应只命中 a.txt，实际：{result:?}"
+        );
+    }
+
+    // 保留 fs.read 对含 NUL 的 129 MiB 合法 UTF-8 文件的大小上限报错。
+    let read_huge = request(
+        id("read-129"),
+        &digest,
+        "work",
+        "read",
+        json!({"path":"b.bin","missing_ok":null}),
+    );
+    let read_huge_res = run_exec(&mut stream, req_id, read_huge);
+    req_id += 1;
+    assert!(
+        matches!(
+            &read_huge_res,
+            ExecuteOutcome::Failed { error, .. }
+                if error.code == "ToolError" && error.message.contains("超过单次读取上限")
+        ),
+        "fs.read 读取 129 MiB 全零文件应报超限，实际：{read_huge_res:?}"
+    );
+
+    // 保留 fs.read / fs.edit 对含 NUL 的合法 UTF-8 文件的原有行为。
+    let read_nul = request(
+        id("read-nul"),
+        &digest,
+        "work",
+        "read",
+        json!({"path":"nul.txt","missing_ok":null}),
+    );
+    let read_nul_res = run_exec(&mut stream, req_id, read_nul);
+    req_id += 1;
+    assert!(
+        matches!(
+            &read_nul_res,
+            ExecuteOutcome::Succeeded { content, .. } if content == &json!("hello\0world")
+        ),
+        "fs.read 应照常读取含 NUL 的合法 UTF-8 文件，实际：{read_nul_res:?}"
+    );
+
+    let edit_nul = request(
+        id("edit-nul"),
+        &digest,
+        "work",
+        "edit",
+        json!({"path":"nul.txt","old":"hello","new":"hi","all":null}),
+    );
+    let edit_nul_res = run_exec(&mut stream, req_id, edit_nul);
+    req_id += 1;
+    assert!(
+        matches!(
+            &edit_nul_res,
+            ExecuteOutcome::Succeeded {
+                content: Value::Null,
+                ..
+            }
+        ),
+        "fs.edit 应照常编辑含 NUL 的合法 UTF-8 文件，实际：{edit_nul_res:?}"
+    );
+    assert_eq!(std::fs::read(work.join("nul.txt")).unwrap(), b"hi\0world");
+
+    let search_nul = request(
+        id("search-nul"),
+        &digest,
+        "work",
+        "search",
+        json!({"pattern":"hi","glob":"nul.txt"}),
+    );
+    let search_nul_res = run_exec(&mut stream, req_id, search_nul);
+    req_id += 1;
+    assert!(
+        matches!(
+            &search_nul_res,
+            ExecuteOutcome::Succeeded { content, .. } if content == &json!([])
+        ),
+        "fs.search 应跳过含 NUL 的 nul.txt，实际：{search_nul_res:?}"
+    );
+
+    // fs.read 对第 9000 字节处的非法 UTF-8 须报告文件绝对字节偏移 9000。
+    let read_offset = request(
+        id("read-offset"),
+        &digest,
+        "work",
+        "read",
+        json!({"path":"offset.bin","missing_ok":null}),
+    );
+    let read_offset_res = run_exec(&mut stream, req_id, read_offset);
+    assert!(
+        matches!(
+            &read_offset_res,
+            ExecuteOutcome::Failed { error, .. }
+                if error.code == "ToolError" && error.message.contains("index 9000")
+        ),
+        "fs.read 应报告绝对字节偏移 index 9000，实际：{read_offset_res:?}"
+    );
+}

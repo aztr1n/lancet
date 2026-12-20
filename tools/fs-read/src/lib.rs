@@ -10,7 +10,7 @@ wit_bindgen::generate!({
 });
 
 use exports::lancet::fs_read::fs::Guest;
-use lancet::host::handles::{ReadDir, ReadError};
+use lancet::host::handles::{NulPolicy, ReadDir, ReadError};
 
 struct FsRead;
 
@@ -20,11 +20,12 @@ impl Guest for FsRead {
         path: String,
         missing_ok: Option<bool>,
     ) -> Result<Option<String>, String> {
-        match dir.read(&path) {
+        match dir.read(&path, NulPolicy::Allow) {
             Ok(Some(content)) => Ok(Some(content)),
             Ok(None) if missing_ok == Some(true) => Ok(None),
             Ok(None) => Err(format!("文件不存在：{path}")),
             Err(ReadError::NonUtf8(msg) | ReadError::Other(msg)) => Err(msg),
+            Err(ReadError::ContainsNul) => Err(format!("文件 `{path}` 包含 NUL 字节，不是纯文本")),
         }
     }
 }

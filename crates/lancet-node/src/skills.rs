@@ -3,7 +3,7 @@
 
 //! 每次查询目录时通过工作目录句柄读取技能元数据。
 
-use lancet_node::read_dir::{HostDir, ReadError};
+use lancet_node::read_dir::{HostDir, NulPolicy, ReadError};
 use lattice_cxp::SkillEntry;
 use yaml_rust2::YamlLoader;
 
@@ -37,7 +37,7 @@ fn scan_root(dir: &HostDir, root: &str, skills: &mut Vec<SkillEntry>) {
             format!("{root}/{}/SKILL.md", entry.name)
         };
         match dir
-            .read(&rel_path)
+            .read(&rel_path, NulPolicy::Allow)
             .map_err(ReadError::into_message)
             .and_then(|text| text.map(|s| description(&s, &entry.name)).transpose())
         {
