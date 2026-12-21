@@ -21,8 +21,10 @@ path = "src/bin/lancet-init.rs"
 
 [dependencies]
 anyhow = { workspace = true }
+globset = { workspace = true }
 lattice-cxp = { workspace = true }
 libc = { workspace = true }
+regex = { workspace = true }
 rustix = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true, features = ["float_roundtrip"] }

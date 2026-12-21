@@ -6,6 +6,16 @@ package lancet:host@0.1.0;
 interface handles {
     record entry { name: string, is-dir: bool, is-link: bool }
 
+    /// 文本搜索命中记录。
+    record search-hit {
+        /// 相对于目录根的文件路径。
+        path: string,
+        /// 命中行号（从 1 开始）。
+        line-no: u32,
+        /// 命中的整行文本（不含 LF 或 CRLF）。
+        text: string,
+    }
+
     /// 原生进程运行结果。
     record proc-output {
         /// 进程退出码；因信号终止时为 128 + 信号编号。
@@ -39,6 +49,10 @@ interface handles {
         read: func(path: string, nul-policy: nul-policy) -> result<option<string>, read-error>;
         /// 列出目录内 path 处目录的直接子项（按名称 UTF-8 字节序排序）；过滤越界或悬空符号链接与非普通文件/目录，保留指向目录内文件或目录的符号链接；目标不存在（ENOENT）时返回 none。
         entries: func(path: string) -> result<option<list<entry>>, string>;
+        /// 在目录内按正则表达式 pattern 递归搜索文本文件，自动跳过非 UTF-8 或含 NUL 字节的二进制文件；
+        /// glob 为可选的区分大小写路径模式（`/` 分隔，`*` 不跨 `/`，`**` 可跨目录）；skip-git 为真时跳过 `.git` 目录；
+        /// 结果按 path 字节序、再按 line-no 升序排列。
+        search: func(pattern: string, glob: option<string>, skip-git: bool) -> result<list<search-hit>, string>;
     }
     resource write-dir {
         /// 读取宿主目录内 path 处的文本文件（大小不超过 128 MiB 的有效 UTF-8 文本）；跟随目录内相对符号链接，越界时报错；目标不存在（ENOENT）时返回 none。

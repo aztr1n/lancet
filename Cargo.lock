@@ -798,8 +798,6 @@ dependencies = [
 name = "lancet-fs-search"
 version = "0.1.0"
 dependencies = [
- "globset",
- "regex",
  "wit-bindgen",
 ]
 
@@ -815,8 +813,10 @@ name = "lancet-node"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "globset",
  "lattice-cxp",
  "libc",
+ "regex",
  "rustix",
  "serde",
  "serde_json",
