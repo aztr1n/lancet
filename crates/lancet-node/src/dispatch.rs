@@ -21,7 +21,9 @@ use wasmtime::component::{
 use wasmtime::{Engine, ResourceLimiter, Store, UpdateDeadline};
 
 use crate::exec_env::{ExecRunOutcome, HostExecEnv};
-use crate::read_dir::{HostDir, NulPolicy as HostNulPolicy, ReadError as HostReadError};
+use crate::read_dir::{
+    HostDir, NulPolicy as HostNulPolicy, ReadError as HostReadError, SearchError, SearchOptions,
+};
 
 wasmtime::component::bindgen!({
     world: "tool-host",
@@ -190,6 +192,7 @@ struct ToolStoreState {
     memory: MemoryBudget,
     deadline: Instant,
     cancelled: Arc<AtomicBool>,
+    output_limit: u64,
     table: ResourceTable,
     call_effects: Vec<EffectEntry>,
 }
@@ -295,6 +298,49 @@ impl lancet::host::handles::HostReadDir for ToolStoreState {
                     .collect()
             })
         }))
+    }
+
+    fn search(
+        &mut self,
+        self_: Resource<ReadDirResource>,
+        pattern: String,
+        glob: Option<String>,
+        skip_git: bool,
+    ) -> wasmtime::Result<Result<Vec<lancet::host::handles::SearchHit>, String>> {
+        let dir = self
+            .table
+            .get(&self_)
+            .map_err(wasmtime::Error::from)?
+            .0
+            .clone();
+        match dir.search(SearchOptions {
+            pattern: &pattern,
+            glob: glob.as_deref(),
+            skip_git,
+            output_limit: self.output_limit,
+            deadline: self.deadline,
+            cancelled: &self.cancelled,
+        }) {
+            Ok(hits) => Ok(Ok(hits
+                .into_iter()
+                .map(|hit| lancet::host::handles::SearchHit {
+                    path: hit.path,
+                    line_no: hit.line_no,
+                    text: hit.text,
+                })
+                .collect())),
+            Err(SearchError::ToolError(msg)) => Ok(Err(msg)),
+            Err(SearchError::OutputLimitExceeded { bytes, limit }) => {
+                Err(wasmtime::Error::new(Interrupt::Failure(ToolError::new(
+                    "OutputLimitExceeded",
+                    format!(
+                        "返回值 {bytes} 字节超过 output_limit 上限 {limit} 字节，请改用 proc.pipe 过滤后再返回"
+                    ),
+                ))))
+            }
+            Err(SearchError::Cancelled) => Err(wasmtime::Error::new(Interrupt::Cancelled)),
+            Err(SearchError::Deadline) => Err(wasmtime::Error::new(Interrupt::Deadline)),
+        }
     }
 
     fn drop(&mut self, rep: Resource<ReadDirResource>) -> wasmtime::Result<()> {
@@ -543,7 +589,12 @@ impl PreparedCall {
         deadline: Instant,
         cancelled: Arc<AtomicBool>,
     ) -> (ReceiptOutcome, Vec<EffectEntry>) {
-        let mut store = new_tool_store(self.tool.pre.engine(), deadline, cancelled);
+        let mut store = new_tool_store(
+            self.tool.pre.engine(),
+            deadline,
+            cancelled,
+            self.output_limit,
+        );
         let result = self.invoke(&mut store);
         let effects = store.into_data().call_effects;
         let outcome = if let Some(entry) = effects.iter().find(|e| {
@@ -668,6 +719,7 @@ fn new_tool_store(
     engine: &Engine,
     deadline: Instant,
     cancelled: Arc<AtomicBool>,
+    output_limit: u64,
 ) -> Store<ToolStoreState> {
     let mut store = Store::new(
         engine,
@@ -675,6 +727,7 @@ fn new_tool_store(
             memory: MemoryBudget { allocated_bytes: 0 },
             deadline,
             cancelled,
+            output_limit,
             table: ResourceTable::new(),
             call_effects: Vec::new(),
         },

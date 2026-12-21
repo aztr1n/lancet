@@ -21,6 +21,7 @@ use rustix::fs::{
 use rustix::io::Errno;
 
 use crate::dispatch::TOOL_MEMORY_LIMIT_BYTES;
+pub use crate::search::{SearchError, SearchHit, SearchOptions, SearchStats};
 
 /// 跟随符号链接的最大累计跳转次数，与 Linux `MAXSYMLINKS` 对齐。
 const MAX_SYMLINK_DEPTH: usize = 40;
@@ -246,6 +247,48 @@ impl HostDir {
 
         entries.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(Some(entries))
+    }
+
+    /// 在目录根内执行带 glob 剪枝与输出上限提前中止的宿主侧流式正则搜索。
+    pub fn search(&self, opts: SearchOptions<'_>) -> Result<Vec<SearchHit>, SearchError> {
+        self.search_with_stats(opts).map(|(hits, _)| hits)
+    }
+
+    /// 执行宿主侧流式正则搜索并返回遍历统计，供测试核对剪枝与提前中止。
+    pub fn search_with_stats(
+        &self,
+        opts: SearchOptions<'_>,
+    ) -> Result<(Vec<SearchHit>, SearchStats), SearchError> {
+        crate::search::search_host_dir(self, opts)
+    }
+
+    /// 判定符号链接是否指向目录内可见的普通文件或目录（与 `entries` 规则一致）。
+    pub(crate) fn is_visible_symlink(&self, access_rel: &Path, err_path: &str) -> bool {
+        matches!(
+            self.resolve_rel(access_rel, false, err_path),
+            Ok(Some(found)) if matches!(found.file_type, FileType::RegularFile | FileType::Directory)
+        )
+    }
+
+    /// 解析目录内的符号链接；若其指向目录内普通文件则返回只读文件句柄，否则返回 `Ok(None)`。
+    pub(crate) fn open_symlink_regular_file(
+        &self,
+        access_rel: &Path,
+        err_path: &str,
+    ) -> Result<Option<std::fs::File>, String> {
+        let Ok(Some(found)) = self.resolve_rel(access_rel, false, err_path) else {
+            return Ok(None);
+        };
+        if found.file_type != FileType::RegularFile {
+            return Ok(None);
+        }
+        let proc_path = format!(
+            "/proc/self/fd/{}",
+            found.as_fd(&self.inner.root_fd).as_raw_fd()
+        );
+        let rd_fd = open(proc_path, OFlags::RDONLY | OFlags::CLOEXEC, Mode::empty())
+            .map_err(|err| format!("打开文件 `{err_path}` 失败：{err}"))?;
+        Ok(Some(std::fs::File::from(rd_fd)))
     }
 
     /// 逐分量核验越界后，在已核验的上级目录内写临时文件并改名就位；内容相同时不写。

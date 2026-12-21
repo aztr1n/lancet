@@ -11,4 +11,5 @@ pub mod dispatch;
 mod engine;
 pub mod exec_env;
 pub mod read_dir;
+mod search;
 pub mod tools;

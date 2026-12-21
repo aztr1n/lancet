@@ -168,3 +168,139 @@ fn interrupts_only_the_selected_store() {
         }
     );
 }
+
+#[test]
+fn fs_search_prunes_unrelated_dirs_and_aborts_early_on_output_limit() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let (root, d) = setup_harness();
+    let bad_dir = root.path().join("zzz_unrelated_bad");
+    std::fs::create_dir_all(&bad_dir).unwrap();
+    // 无关目录中放入非 UTF-8 文件名：若目录剪枝被回退，打开该目录会直接报 ToolError。
+    std::fs::write(bad_dir.join(OsStr::from_bytes(b"bad\xffname")), "match\n").unwrap();
+
+    std::fs::create_dir_all(root.path().join("src/sub")).unwrap();
+    std::fs::write(root.path().join("src/sub/hit.rs"), "match in src\n").unwrap();
+
+    let out = run(
+        &d,
+        "search",
+        json!({"pattern": "match", "glob": "src/**/*.rs"}),
+        4096,
+    );
+    assert_eq!(
+        out,
+        ReceiptOutcome::Succeeded {
+            content: json!([{"path": "src/sub/hit.rs", "line_no": 1, "text": "match in src"}])
+        }
+    );
+
+    // 精确紧凑 JSON 边界：恰好等于 output_limit 时允许返回，少 1 字节即报 OutputLimitExceeded。
+    let exact_bytes = serde_json::to_vec(
+        &json!([{"path": "src/sub/hit.rs", "line_no": 1, "text": "match in src"}]),
+    )
+    .unwrap()
+    .len() as u64;
+    assert_eq!(
+        run(
+            &d,
+            "search",
+            json!({"pattern": "match", "glob": "src/**/*.rs"}),
+            exact_bytes,
+        ),
+        ReceiptOutcome::Succeeded {
+            content: json!([{"path": "src/sub/hit.rs", "line_no": 1, "text": "match in src"}])
+        }
+    );
+    assert!(matches!(
+        run(
+            &d,
+            "search",
+            json!({"pattern": "match", "glob": "src/**/*.rs"}),
+            exact_bytes - 1,
+        ),
+        ReceiptOutcome::Failed { error }
+            if error.code == "OutputLimitExceeded" && error.message.contains("proc.pipe")
+    ));
+
+    // 在字典序早于 `zzz_unrelated_bad` 的目录中写入大量命中：
+    // 超出 output_limit 须提前中止并返回 OutputLimitExceeded，而不会遍历到 `zzz_unrelated_bad` 报 ToolError。
+    let early_dir = root.path().join("a_many");
+    std::fs::create_dir_all(&early_dir).unwrap();
+    for i in 0..20 {
+        std::fs::write(
+            early_dir.join(format!("f_{i:02}.txt")),
+            "match line one\nmatch line two\n",
+        )
+        .unwrap();
+    }
+    assert!(matches!(
+        run(&d, "search", json!({"pattern": "match", "glob": null}), 120),
+        ReceiptOutcome::Failed { error }
+            if error.code == "OutputLimitExceeded" && error.message.contains("proc.pipe")
+    ));
+}
+
+#[test]
+fn fs_search_preserves_ordering_symlinks_git_and_binary_skipping() {
+    let (root, d) = setup_harness();
+    let base = root.path();
+
+    // 验证 path 字节序（'-' < '/'）与同文件 line_no 升序。
+    std::fs::create_dir_all(base.join("a")).unwrap();
+    std::fs::write(base.join("a/b.txt"), "hit one\nno\nhit two\r\n").unwrap();
+    std::fs::write(base.join("a-b.txt"), "hit dash\n").unwrap();
+
+    // 符号链接目录必须跳过；指向根内普通文件的符号链接照常搜索；悬空与越界链接静默跳过。
+    std::os::unix::fs::symlink("a", base.join("link_dir")).unwrap();
+    std::os::unix::fs::symlink("a-b.txt", base.join("link_file.txt")).unwrap();
+    std::os::unix::fs::symlink("missing.txt", base.join("dangling.txt")).unwrap();
+    std::os::unix::fs::symlink("/etc/hosts", base.join("escape.txt")).unwrap();
+
+    // `.git` 默认跳过，显式包含 `.git` 路径段时搜索。
+    std::fs::create_dir_all(base.join(".git")).unwrap();
+    std::fs::write(base.join(".git/config"), "hit git\n").unwrap();
+
+    // 命中行之后出现 NUL 或非法 UTF-8 时，整文件静默跳过且不保留先前的命中。
+    std::fs::write(base.join("late_nul.txt"), b"hit before nul\n\0rest").unwrap();
+    std::fs::write(base.join("late_bad.txt"), b"hit before bad\n\xffrest").unwrap();
+
+    assert_eq!(
+        run(&d, "search", json!({"pattern": "hit", "glob": null}), 8192),
+        ReceiptOutcome::Succeeded {
+            content: json!([
+                {"path": "a-b.txt", "line_no": 1, "text": "hit dash"},
+                {"path": "a/b.txt", "line_no": 1, "text": "hit one"},
+                {"path": "a/b.txt", "line_no": 3, "text": "hit two"},
+                {"path": "link_file.txt", "line_no": 1, "text": "hit dash"},
+            ])
+        }
+    );
+
+    assert_eq!(
+        run(
+            &d,
+            "search",
+            json!({"pattern": "hit", "glob": ".git/**"}),
+            8192
+        ),
+        ReceiptOutcome::Succeeded {
+            content: json!([
+                {"path": ".git/config", "line_no": 1, "text": "hit git"},
+            ])
+        }
+    );
+
+    // 既有无效正则与无效 glob 报错信息不变。
+    assert!(matches!(
+        run(&d, "search", json!({"pattern": "[", "glob": null}), 8192),
+        ReceiptOutcome::Failed { error }
+            if error.code == "ToolError" && error.message.contains("正则表达式 `[` 无效")
+    ));
+    assert!(matches!(
+        run(&d, "search", json!({"pattern": "hit", "glob": "["}), 8192),
+        ReceiptOutcome::Failed { error }
+            if error.code == "ToolError" && error.message.contains("glob 模式 `[` 无效")
+    ));
+}
