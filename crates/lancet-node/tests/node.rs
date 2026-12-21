@@ -568,8 +568,10 @@ access = "write"
     );
 
     let lock = home.join(".lattice/nodes/testnode.lock");
+    let sock = lock.with_extension("sock");
     use std::os::unix::fs::PermissionsExt as _;
     assert_eq!(lock.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(sock.metadata().unwrap().permissions().mode() & 0o777, 0o600);
     for dir in [".lattice", ".lattice/nodes"] {
         assert_eq!(
             home.join(dir).metadata().unwrap().permissions().mode() & 0o777,
@@ -1247,4 +1249,181 @@ fn sends_complete_oversized_skill_index() {
     let skills = &frame.message["skills"];
     assert_eq!(skills.as_array().unwrap().len(), 6);
     assert!(serde_json::to_vec(skills).unwrap().len() > 16_384);
+}
+
+#[test]
+fn socket_mode_is_0600_even_under_permissive_umask() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let (root, real_home) = temp_env();
+    // HOME 之上存在符号链接父目录时仍应正常工作。
+    let home = root.path().join("home-link");
+    std::os::unix::fs::symlink(&real_home, &home).expect("创建 HOME 符号链接失败");
+    let app_dir = root.path().join("app");
+    let state_dir = root.path().join("state");
+    std::fs::create_dir(&app_dir).expect("创建 app 失败");
+
+    let config_path = root.path().join("node.toml");
+    let toml_content = format!(
+        r#"
+[node]
+name = "testnode"
+state_dir = {state_dir:?}
+
+[[dir]]
+name = "app"
+path = {app_dir:?}
+access = "read"
+"#,
+        state_dir = state_dir.to_str().unwrap(),
+        app_dir = app_dir.to_str().unwrap(),
+    );
+
+    let mut cmd = Command::new("/bin/sh");
+    cmd.args(["-c", r#"umask 0000 && exec "$@""#, "sh", BIN]);
+    let child = spawn_node(&mut cmd, &config_path, &toml_content, &home);
+    let node = NodeProcess::wait_ready(child, &home, Duration::from_secs(10));
+
+    let sock = home.join(".lattice/nodes/testnode.sock");
+    let lock = home.join(".lattice/nodes/testnode.lock");
+    assert_eq!(
+        sock.metadata().unwrap().permissions().mode() & 0o777,
+        0o600,
+        "宽松 umask 下套接字权限也必须为 0600"
+    );
+    assert_eq!(
+        lock.metadata().unwrap().permissions().mode() & 0o777,
+        0o600,
+        "宽松 umask 下锁文件权限也必须为 0600"
+    );
+    for dir in [
+        home.join(".lattice"),
+        home.join(".lattice/nodes"),
+        state_dir,
+    ] {
+        assert_eq!(
+            dir.metadata().unwrap().permissions().mode() & 0o777,
+            0o700,
+            "私有目录 {} 权限必须为 0700",
+            dir.display()
+        );
+    }
+
+    let mut stream = node.connect();
+    hello(&mut stream, 1);
+    let _ = describe(&mut stream, 2);
+}
+
+#[test]
+fn rejects_insecure_or_symlink_private_dirs() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let make_case = || {
+        let (root, home) = temp_env();
+        let app_dir = root.path().join("app");
+        let state_dir = root.path().join("state");
+        std::fs::create_dir(&app_dir).expect("创建 app 失败");
+        let config_path = root.path().join("node.toml");
+        let toml_content = format!(
+            r#"
+[node]
+name = "testnode"
+state_dir = {state_dir:?}
+
+[[dir]]
+name = "app"
+path = {app_dir:?}
+access = "read"
+"#,
+            state_dir = state_dir.to_str().unwrap(),
+            app_dir = app_dir.to_str().unwrap(),
+        );
+        (root, home, state_dir, config_path, toml_content)
+    };
+
+    // 1. 预先存在的 .lattice 权限为 0755。
+    {
+        let (_root, home, _state_dir, config_path, toml_content) = make_case();
+        let lattice_dir = home.join(".lattice");
+        std::fs::create_dir(&lattice_dir).unwrap();
+        std::fs::set_permissions(&lattice_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let stderr = run_expect_failure(&config_path, &toml_content, &home);
+        assert!(
+            stderr.contains(".lattice") && stderr.contains("0700"),
+            "应指明 .lattice 路径与 0700 要求，实际为：\n{stderr}"
+        );
+    }
+
+    // 2. 预先存在的 .lattice/nodes 权限为 0755。
+    {
+        let (_root, home, _state_dir, config_path, toml_content) = make_case();
+        let lattice_dir = home.join(".lattice");
+        let nodes_dir = lattice_dir.join("nodes");
+        std::fs::create_dir(&lattice_dir).unwrap();
+        std::fs::set_permissions(&lattice_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::create_dir(&nodes_dir).unwrap();
+        std::fs::set_permissions(&nodes_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let stderr = run_expect_failure(&config_path, &toml_content, &home);
+        assert!(
+            stderr.contains("nodes") && stderr.contains("0700"),
+            "应指明 .lattice/nodes 路径与 0700 要求，实际为：\n{stderr}"
+        );
+    }
+
+    // 3. .lattice 为符号链接。
+    {
+        let (root, home, _state_dir, config_path, toml_content) = make_case();
+        let target = root.path().join("real-lattice");
+        std::fs::create_dir(&target).unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::os::unix::fs::symlink(&target, home.join(".lattice")).unwrap();
+        let stderr = run_expect_failure(&config_path, &toml_content, &home);
+        assert!(
+            stderr.contains("符号链接"),
+            "应拒绝符号链接 .lattice，实际为：\n{stderr}"
+        );
+    }
+
+    // 4. .lattice/nodes 为符号链接。
+    {
+        let (root, home, _state_dir, config_path, toml_content) = make_case();
+        let lattice_dir = home.join(".lattice");
+        std::fs::create_dir(&lattice_dir).unwrap();
+        std::fs::set_permissions(&lattice_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let target = root.path().join("real-nodes");
+        std::fs::create_dir(&target).unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::os::unix::fs::symlink(&target, lattice_dir.join("nodes")).unwrap();
+        let stderr = run_expect_failure(&config_path, &toml_content, &home);
+        assert!(
+            stderr.contains("符号链接"),
+            "应拒绝符号链接 .lattice/nodes，实际为：\n{stderr}"
+        );
+    }
+
+    // 5. state_dir 权限为 0755。
+    {
+        let (_root, home, state_dir, config_path, toml_content) = make_case();
+        std::fs::create_dir(&state_dir).unwrap();
+        std::fs::set_permissions(&state_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let stderr = run_expect_failure(&config_path, &toml_content, &home);
+        assert!(
+            stderr.contains("0700"),
+            "应拒绝权限为 0755 的 state_dir，实际为：\n{stderr}"
+        );
+    }
+
+    // 6. .lattice/nodes 为普通文件而非目录。
+    {
+        let (_root, home, _state_dir, config_path, toml_content) = make_case();
+        let lattice_dir = home.join(".lattice");
+        std::fs::create_dir(&lattice_dir).unwrap();
+        std::fs::set_permissions(&lattice_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::write(lattice_dir.join("nodes"), b"not a dir").unwrap();
+        let stderr = run_expect_failure(&config_path, &toml_content, &home);
+        assert!(
+            stderr.contains("不是目录"),
+            "应拒绝非目录的 .lattice/nodes，实际为：\n{stderr}"
+        );
+    }
 }

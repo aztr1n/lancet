@@ -5,7 +5,7 @@
 
 use std::fs::{DirBuilder, File};
 use std::io::{self, Write as _};
-use std::os::unix::fs::DirBuilderExt as _;
+use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
 use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
@@ -33,10 +33,38 @@ impl StateDir {
 
 pub fn create_private_dir(path: &Path) -> anyhow::Result<()> {
     match DirBuilder::new().mode(0o700).create(path) {
-        Ok(()) => Ok(()),
-        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => Ok(()),
-        Err(err) => Err(err).with_context(|| format!("无法创建目录 {}", path.display())),
+        Ok(()) => {}
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(err) => return Err(err).with_context(|| format!("无法创建目录 {}", path.display())),
     }
+    verify_private_dir(path)
+}
+
+fn verify_private_dir(path: &Path) -> anyhow::Result<()> {
+    let meta = std::fs::symlink_metadata(path)
+        .with_context(|| format!("无法读取目录元数据：{}", path.display()))?;
+    if meta.file_type().is_symlink() {
+        anyhow::bail!("私有目录路径不得为符号链接：{}", path.display());
+    }
+    if !meta.is_dir() {
+        anyhow::bail!("私有目录路径不是目录：{}", path.display());
+    }
+    let current_uid = rustix::process::geteuid().as_raw();
+    if meta.uid() != current_uid {
+        anyhow::bail!(
+            "私有目录属主不匹配：{}（目录 UID：{}，当前有效 UID：{current_uid}）",
+            path.display(),
+            meta.uid()
+        );
+    }
+    if meta.mode() & 0o077 != 0 {
+        let mode = meta.mode() & 0o777;
+        anyhow::bail!(
+            "私有目录权限过宽：{}（当前为 {mode:04o}，需要 0700，请执行 chmod 700 修复）",
+            path.display()
+        );
+    }
+    Ok(())
 }
 
 /// 打开节点状态目录，不存在时以权限 `0o700` 创建。
@@ -45,7 +73,7 @@ pub fn open(state_dir: &Path) -> anyhow::Result<StateDir> {
     let dir_file = File::from(
         rustix::fs::open(
             state_dir,
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
             Mode::empty(),
         )
         .with_context(|| format!("无法打开节点状态目录：{}", state_dir.display()))?,
