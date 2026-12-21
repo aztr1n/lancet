@@ -411,7 +411,7 @@ fn restart_settles_from_operation_effects() {
     // SAFETY: 测试使用同一构建的产品组件。
     let dispatcher =
         unsafe { Dispatcher::new(embedded_artifacts(), vec![HandleSlot::WriteDir(dir)]) }.unwrap();
-    let state = crate::state::open(root.path()).unwrap();
+    let state = crate::state::open(&root.path().join("state")).unwrap();
     let digest = CatalogDigest::from_sha256_bytes([1; 32]);
     let ledger = Ledger::open(&state, 60_000).unwrap();
     let id = |ordinal| CallId {

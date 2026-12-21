@@ -28,7 +28,7 @@ globset = "0.4"
 lattice-cxp = { git = "https://github.com/aztr1n/lattice.git", rev = "6367f5888f396239efc0f1f3c992dbe9de6f5832" }
 libc = "0.2"
 regex = "1"
-rustix = { version = "1", features = ["fs"] }
+rustix = { version = "1", features = ["fs", "net", "process"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"

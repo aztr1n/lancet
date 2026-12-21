@@ -68,7 +68,7 @@ fn oversized_receipt_truncates_before_persistence_without_falsifying_summary() {
     // SAFETY: 测试使用同一构建的产品组件。
     let dispatcher =
         unsafe { Dispatcher::new(embedded_artifacts(), vec![HandleSlot::WriteDir(dir)]) }.unwrap();
-    let state = crate::state::open(root.path()).unwrap();
+    let state = crate::state::open(&root.path().join("state")).unwrap();
     let digest = CatalogDigest::from_sha256_bytes([2; 32]);
     let ledger = Ledger::open(&state, 60_000).unwrap();
     let call_id = CallId {

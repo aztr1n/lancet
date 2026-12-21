@@ -5,6 +5,7 @@
 
 use std::io;
 use std::net::Shutdown;
+use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -51,16 +52,33 @@ pub fn serve(home: &Path, name: &NodeName, view: NodeView) -> anyhow::Result<()>
             lock_path.display()
         )
     })?;
-    match std::fs::remove_file(&sock_path) {
-        Ok(()) => {}
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-        Err(err) => {
-            return Err(err)
-                .with_context(|| format!("无法删除旧的套接字文件：{}", sock_path.display()));
-        }
+    remove_stale_socket(&sock_path)?;
+    let staging_path = sock_path.with_extension("tmp");
+    remove_stale_socket(&staging_path)?;
+    let listener = UnixListener::bind(&staging_path)
+        .with_context(|| format!("无法绑定临时 Unix 域套接字：{}", staging_path.display()))?;
+    if let Err(err) =
+        std::fs::set_permissions(&staging_path, std::fs::Permissions::from_mode(0o600))
+    {
+        let _ = std::fs::remove_file(&staging_path);
+        return Err(err).with_context(|| {
+            format!(
+                "无法设置 Unix 域套接字权限为 0600：{}",
+                staging_path.display()
+            )
+        });
     }
-    let listener = UnixListener::bind(&sock_path)
-        .with_context(|| format!("无法绑定 Unix 域套接字：{}", sock_path.display()))?;
+    // 发布前先收紧为 0600，避免在 chmod 窗口内暴露宽松权限的套接字。
+    if let Err(err) = std::fs::rename(&staging_path, &sock_path) {
+        let _ = std::fs::remove_file(&staging_path);
+        return Err(err).with_context(|| {
+            format!(
+                "无法发布 Unix 域套接字 {} -> {}",
+                staging_path.display(),
+                sock_path.display()
+            )
+        });
+    }
     let shared = Arc::new(view);
     let mut next_conn_id = 1u64;
 
@@ -84,7 +102,26 @@ pub fn serve(home: &Path, name: &NodeName, view: NodeView) -> anyhow::Result<()>
     Ok(())
 }
 
+fn remove_stale_socket(path: &Path) -> anyhow::Result<()> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err).with_context(|| format!("无法删除旧的套接字文件：{}", path.display())),
+    }
+}
+
+fn is_authorized_peer(stream: &UnixStream) -> bool {
+    match rustix::net::sockopt::socket_peercred(stream) {
+        Ok(cred) => cred.uid == rustix::process::geteuid(),
+        Err(_) => false,
+    }
+}
+
 fn handle_connection(mut stream: UnixStream, conn_id: u64, shared: &Arc<NodeView>) {
+    if !is_authorized_peer(&stream) {
+        let _ = stream.shutdown(Shutdown::Both);
+        return;
+    }
     let Ok(Some(first)) = read_frame::<_, Request>(&mut stream) else {
         return;
     };
